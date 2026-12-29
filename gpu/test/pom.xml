@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Only lists the libraries of the tests; ../build.sh compiles them. trino-main comes from this repository -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>bench</groupId>
+    <artifactId>gpu-aggregation-tests</artifactId>
+    <version>1</version>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>io.trino</groupId><artifactId>trino-root</artifactId><version>484</version>
+                <type>pom</type><scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <dependency><groupId>io.trino</groupId><artifactId>trino-main</artifactId><version>484</version></dependency>
+        <dependency><groupId>io.trino</groupId><artifactId>trino-spi</artifactId><version>484</version></dependency>
+        <dependency><groupId>io.trino</groupId><artifactId>trino-testing</artifactId><version>484</version></dependency>
+        <dependency><groupId>io.trino</groupId><artifactId>trino-memory</artifactId><version>484</version></dependency>
+        <dependency><groupId>io.trino</groupId><artifactId>trino-tpch</artifactId><version>484</version></dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId><version>3.8.1</version></plugin>
+        </plugins>
+    </build>
+</project>
