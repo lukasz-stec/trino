@@ -58,6 +58,11 @@ public class AggregationNode
      * as an auxiliary step when making a decision to push down partial aggregation more aggressively.
      */
     private final Optional<Boolean> isInputReducingAggregation;
+    /**
+     * A FINAL step whose input is not partitioned between the drivers of a task, because all of them feed
+     * the same GPU aggregation. The regular operator would return wrong results for it.
+     */
+    private final boolean gpuFinal;
 
     public static AggregationNode singleAggregation(
             PlanNodeId id,
@@ -77,7 +82,20 @@ public class AggregationNode
             Step step,
             Optional<Symbol> groupIdSymbol)
     {
-        this(id, source, aggregations, groupingSets, preGroupedSymbols, step, groupIdSymbol, Optional.empty());
+        this(id, source, aggregations, groupingSets, preGroupedSymbols, step, groupIdSymbol, Optional.empty(), false);
+    }
+
+    public AggregationNode(
+            PlanNodeId id,
+            PlanNode source,
+            Map<Symbol, Aggregation> aggregations,
+            GroupingSetDescriptor groupingSets,
+            List<Symbol> preGroupedSymbols,
+            Step step,
+            Optional<Symbol> groupIdSymbol,
+            Optional<Boolean> isInputReducingAggregation)
+    {
+        this(id, source, aggregations, groupingSets, preGroupedSymbols, step, groupIdSymbol, isInputReducingAggregation, false);
     }
 
     @JsonCreator
@@ -89,7 +107,8 @@ public class AggregationNode
             @JsonProperty("preGroupedSymbols") List<Symbol> preGroupedSymbols,
             @JsonProperty("step") Step step,
             @JsonProperty("groupIdSymbol") Optional<Symbol> groupIdSymbol,
-            @JsonProperty("isInputReducingAggregation") Optional<Boolean> isInputReducingAggregation)
+            @JsonProperty("isInputReducingAggregation") Optional<Boolean> isInputReducingAggregation,
+            @JsonProperty("gpuFinal") boolean gpuFinal)
     {
         super(id);
 
@@ -120,11 +139,19 @@ public class AggregationNode
 
         this.outputs = outputs.build();
         this.isInputReducingAggregation = requireNonNull(isInputReducingAggregation, "exchangeInputAggregation is null");
+        checkArgument(!gpuFinal || step == Step.FINAL, "gpuFinal requires a FINAL step");
+        this.gpuFinal = gpuFinal;
     }
 
     public List<Symbol> getGroupingKeys()
     {
         return groupingSets.getGroupingKeys();
+    }
+
+    @JsonProperty("gpuFinal")
+    public boolean isGpuFinal()
+    {
+        return gpuFinal;
     }
 
     @JsonProperty("groupingSets")
@@ -530,6 +557,7 @@ public class AggregationNode
         private Step step;
         private Optional<Symbol> groupIdSymbol;
         private Optional<Boolean> isInputReducingAggregation;
+        private boolean gpuFinal;
 
         public Builder(AggregationNode node)
         {
@@ -542,6 +570,7 @@ public class AggregationNode
             this.step = node.getStep();
             this.groupIdSymbol = node.getGroupIdSymbol();
             this.isInputReducingAggregation = node.isInputReducingAggregation;
+            this.gpuFinal = node.gpuFinal;
         }
 
         public Builder setId(PlanNodeId id)
@@ -592,6 +621,12 @@ public class AggregationNode
             return this;
         }
 
+        public Builder setGpuFinal(boolean gpuFinal)
+        {
+            this.gpuFinal = gpuFinal;
+            return this;
+        }
+
         public AggregationNode build()
         {
             return new AggregationNode(
@@ -602,7 +637,8 @@ public class AggregationNode
                     preGroupedSymbols,
                     step,
                     groupIdSymbol,
-                    isInputReducingAggregation);
+                    isInputReducingAggregation,
+                    gpuFinal);
         }
     }
 }

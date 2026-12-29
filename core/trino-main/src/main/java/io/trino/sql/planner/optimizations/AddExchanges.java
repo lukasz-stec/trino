@@ -121,6 +121,7 @@ import static io.trino.SystemSessionProperties.isUseCostBasedPartitioning;
 import static io.trino.SystemSessionProperties.isUseExactPartitioning;
 import static io.trino.SystemSessionProperties.isUsePartialDistinctLimit;
 import static io.trino.SystemSessionProperties.isUseTableScanNodePartitioning;
+import static io.trino.sql.planner.GpuAggregationSupport.isGpuAggregation;
 import static io.trino.sql.planner.SystemPartitioningHandle.FIXED_ARBITRARY_DISTRIBUTION;
 import static io.trino.sql.planner.SystemPartitioningHandle.FIXED_HASH_DISTRIBUTION;
 import static io.trino.sql.planner.SystemPartitioningHandle.SCALED_WRITER_HASH_DISTRIBUTION;
@@ -129,6 +130,7 @@ import static io.trino.sql.planner.SystemPartitioningHandle.SINGLE_DISTRIBUTION;
 import static io.trino.sql.planner.optimizations.ActualProperties.Global.partitionedOn;
 import static io.trino.sql.planner.optimizations.ActualProperties.Global.singlePartition;
 import static io.trino.sql.planner.optimizations.LocalProperties.grouped;
+import static io.trino.sql.planner.optimizations.PlanNodeSearcher.searchFrom;
 import static io.trino.sql.planner.optimizations.PreferredProperties.partitionedWithLocal;
 import static io.trino.sql.planner.optimizations.QueryCardinalityUtil.isAtMostScalar;
 import static io.trino.sql.planner.plan.ExchangeNode.Scope.REMOTE;
@@ -261,6 +263,10 @@ public class AddExchanges
                         gatheringExchange(idAllocator.getNextId(), REMOTE, child.getNode()),
                         child.getProperties());
             }
+            else if (isGpuAggregation(session, node) && runsInOneSourceTask(child)) {
+                // all rows are already in one task, so there is nothing to gain from partitioning them
+                return rebaseAndDeriveProperties(node, child);
+            }
             else if (!isNodePartitionedOn(child.getProperties(), partitioningRequirement) || node.hasEmptyGroupingSet()) {
                 List<Symbol> partitioningKeys = parentPreferredProperties.getGlobalProperties()
                         .flatMap(PreferredProperties.Global::getPartitioningProperties)
@@ -272,6 +278,19 @@ public class AddExchanges
                         child.getProperties());
             }
             return rebaseAndDeriveProperties(node, child);
+        }
+
+        /**
+         * Whether the plan is in a stage that reads tables (SOURCE_DISTRIBUTION), and there is only one node to run it.
+         * If a node is added before the stage is scheduled, LocalExecutionPlanner.planGpuAggregation fails the query.
+         */
+        private boolean runsInOneSourceTask(PlanWithProperties plan)
+        {
+            return getRetryPolicy(session) != RetryPolicy.TASK
+                    && taskCountEstimator.estimateSourceDistributedTaskCount(session) == 1
+                    && plan.getProperties().getNodePartitioning().isEmpty()
+                    && searchFrom(plan.getNode()).where(TableScanNode.class::isInstance).matches()
+                    && !searchFrom(plan.getNode()).where(child -> child instanceof ExchangeNode exchange && exchange.getScope() == REMOTE).matches();
         }
 
         /**

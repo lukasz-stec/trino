@@ -244,6 +244,7 @@ import static io.trino.sql.ir.ComparisonOperator.EQUAL;
 import static io.trino.sql.ir.IrExpressions.matchComparison;
 import static io.trino.sql.ir.IrUtils.combineConjuncts;
 import static io.trino.sql.planner.DeterminismEvaluator.isDeterministic;
+import static io.trino.sql.planner.GpuAggregationSupport.isGpuAggregation;
 import static io.trino.sql.planner.LocalExecutionPlanner.createValuesPages;
 import static io.trino.sql.planner.LocalExecutionPlanner.getWriterCount;
 import static io.trino.sql.planner.LocalExecutionPlanner.shouldOutputRowCount;
@@ -513,6 +514,10 @@ public final class V2LocalExecutionPlanner
         }
 
         PlanFragment current = unwrapAdaptivePlan(fragment);
+        // Its input is not partitioned between drivers, so the operators of this engine would return wrong results
+        if (searchFrom(current.getRoot()).where(node -> node instanceof AggregationNode aggregation && isGpuAggregation(session, aggregation)).matches()) {
+            return new Declined("GPU aggregation");
+        }
         var planning = new Planning(session, current);
         Preparation result = planning.prepare(current.getRoot(), StreamRequirement.ANY);
         if (!(result instanceof Prepared prepared)) {

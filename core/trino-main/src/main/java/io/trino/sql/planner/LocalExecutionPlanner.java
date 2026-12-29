@@ -118,6 +118,9 @@ import io.trino.operator.exchange.LocalMergeSourceOperator.LocalMergeSourceOpera
 import io.trino.operator.exchange.PageChannelSelector;
 import io.trino.operator.function.RegularTableFunctionPartition.PassThroughColumnSpecification;
 import io.trino.operator.function.TableFunctionOperator.TableFunctionOperatorFactory;
+import io.trino.operator.gpu.GpuAggregation;
+import io.trino.operator.gpu.GpuAggregationSinkOperator.GpuAggregationSinkOperatorFactory;
+import io.trino.operator.gpu.GpuAggregationSourceOperator.GpuAggregationSourceOperatorFactory;
 import io.trino.operator.index.DynamicTupleFilterFactory;
 import io.trino.operator.index.FieldSetFilteringRecordSet;
 import io.trino.operator.index.IndexBuildDriverFactoryProvider;
@@ -364,6 +367,7 @@ import static io.trino.operator.window.pattern.PhysicalValuePointer.CLASSIFIER;
 import static io.trino.operator.window.pattern.PhysicalValuePointer.MATCH_NUMBER;
 import static io.trino.plugin.base.util.Closables.closeAllSuppress;
 import static io.trino.spi.StandardErrorCode.COMPILER_ERROR;
+import static io.trino.spi.StandardErrorCode.GENERIC_INTERNAL_ERROR;
 import static io.trino.spi.StandardErrorCode.QUERY_EXCEEDED_COMPILER_LIMIT;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.TypeTemplates.typeVariable;
@@ -376,6 +380,7 @@ import static io.trino.sql.gen.LambdaBytecodeGenerator.compileLambdaProvider;
 import static io.trino.sql.ir.Booleans.TRUE;
 import static io.trino.sql.ir.IrUtils.combineConjuncts;
 import static io.trino.sql.planner.ExpressionExtractor.extractExpressions;
+import static io.trino.sql.planner.GpuAggregationSupport.isGpuAggregation;
 import static io.trino.sql.planner.SortExpressionExtractor.extractSortExpression;
 import static io.trino.sql.planner.SystemPartitioningHandle.COORDINATOR_DISTRIBUTION;
 import static io.trino.sql.planner.SystemPartitioningHandle.FIXED_ARBITRARY_DISTRIBUTION;
@@ -1579,6 +1584,10 @@ public class LocalExecutionPlanner
 
         private PhysicalOperation visitAggregation(AggregationNode node, LocalExecutionPlanContext context, OptionalLong downstreamLimit)
         {
+            if (isGpuAggregation(session, node)) {
+                return planGpuAggregation(node, GpuAggregationSupport.plan(node).orElseThrow(), context);
+            }
+
             PhysicalOperation source = node.getSource().accept(this, context);
 
             if (node.getGroupingKeys().isEmpty()) {
@@ -1601,6 +1610,72 @@ public class LocalExecutionPlanner
             }
 
             return planGroupByAggregation(node, source, spillEnabled, unspillMemoryLimit, groupLimit, context);
+        }
+
+        private static OptionalInt channel(PhysicalOperation source, Optional<Symbol> symbol)
+        {
+            return symbol.isPresent() ? OptionalInt.of(source.getLayout().get(symbol.get())) : OptionalInt.empty();
+        }
+
+        /**
+         * Two pipelines, as with a local exchange: the drivers of the source add their pages to a shared
+         * GPU aggregation, and other drivers output its result.
+         */
+        private PhysicalOperation planGpuAggregation(AggregationNode node, GpuAggregationSupport.GpuAggregationPlan plan, LocalExecutionPlanContext context)
+        {
+            // see AddExchanges.runsInOneSourceTask
+            if (node.getStep() == AggregationNode.Step.SINGLE
+                    && context.getTaskContext().getTaskId().partitionId() != 0
+                    && searchFrom(node.getSource()).where(TableScanNode.class::isInstance).matches()
+                    && !searchFrom(node.getSource()).where(child -> child instanceof RemoteSourceNode
+                            || (child instanceof TableScanNode scan && scan.getUseConnectorNodePartitioning().orElse(false))).matches()) {
+                throw new TrinoException(GENERIC_INTERNAL_ERROR, "GPU aggregation was planned for one node, but a node has been added. Run the query again");
+            }
+            if (context.getDriverInstanceCount().isEmpty()) {
+                context.setDriverInstanceCount(getTaskConcurrency(session));
+            }
+            LocalExecutionPlanContext subContext = context.createSubContext();
+            PhysicalOperation source = node.getSource().accept(this, subContext);
+
+            GpuAggregation.Step step = switch (node.getStep()) {
+                case SINGLE -> GpuAggregation.Step.SINGLE;
+                case PARTIAL -> GpuAggregation.Step.PARTIAL;
+                case FINAL -> GpuAggregation.Step.FINAL;
+                case INTERMEDIATE -> throw new IllegalArgumentException("unexpected step");
+            };
+            GpuAggregation aggregation = new GpuAggregation(
+                    step,
+                    new GpuAggregation.Input(
+                            source.getLayout().get(plan.key()),
+                            channel(source, plan.countRows()),
+                            channel(source, plan.countValues()),
+                            channel(source, plan.value())),
+                    plan.outputs(),
+                    isAdaptivePartialAggregationEnabled(session) ? getAdaptivePartialAggregationUniqueRowsRatioThreshold(session) : 1);
+            String name = step == GpuAggregation.Step.PARTIAL ? "GpuPartialAggregation" : "GpuAggregation";
+            context.getTaskContext().addStateChangeListener(state -> {
+                if (state.isDone()) {
+                    aggregation.close();
+                }
+            });
+            context.addDriverFactory(
+                    false,
+                    new PhysicalOperation(
+                            new GpuAggregationSinkOperatorFactory(subContext.getNextOperatorId(), node.getId(), aggregation, name + "Sink"),
+                            ImmutableMap.of(),
+                            source),
+                    subContext);
+            context.setInputDriver(false);
+
+            ImmutableMap.Builder<Symbol, Integer> layout = ImmutableMap.builder();
+            layout.put(plan.key(), 0);
+            int channel = 1;
+            for (Symbol symbol : node.getAggregations().keySet()) {
+                layout.put(symbol, channel++);
+            }
+            return new PhysicalOperation(
+                    new GpuAggregationSourceOperatorFactory(context.getNextOperatorId(), node.getId(), aggregation, name + "Source"),
+                    layout.buildOrThrow());
         }
 
         @Override

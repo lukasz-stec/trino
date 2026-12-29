@@ -132,6 +132,7 @@ public final class SystemSessionProperties
     public static final String MARK_DISTINCT_STRATEGY = "mark_distinct_strategy";
     public static final String DISTINCT_AGGREGATIONS_STRATEGY = "distinct_aggregations_strategy";
     public static final String PREFER_PARTIAL_AGGREGATION = "prefer_partial_aggregation";
+    public static final String GPU_AGGREGATION_ENABLED = "gpu_aggregation_enabled";
     public static final String OPTIMIZE_TOP_N_RANKING = "optimize_top_n_ranking";
     public static final String MAX_GROUPING_SETS = "max_grouping_sets";
     public static final String CONCURRENT_METADATA_ENABLED = "concurrent_metadata_enabled";
@@ -623,6 +624,11 @@ public final class SystemSessionProperties
                         "Strategy to use for distinct aggregations.",
                         DistinctAggregationsStrategy.class,
                         optimizerConfig.getDistinctAggregationsStrategy(),
+                        false),
+                booleanProperty(
+                        GPU_AGGREGATION_ENABLED,
+                        "Run count and sum grouped by one bigint on the GPU",
+                        false,
                         false),
                 booleanProperty(
                         PREFER_PARTIAL_AGGREGATION,
@@ -1563,6 +1569,11 @@ public final class SystemSessionProperties
             case ALWAYS -> DistinctAggregationsStrategy.MARK_DISTINCT;
             case NONE -> DistinctAggregationsStrategy.SINGLE_STEP;
         };
+    }
+
+    public static boolean isGpuAggregationEnabled(Session session)
+    {
+        return session.getSystemProperty(GPU_AGGREGATION_ENABLED, Boolean.class);
     }
 
     public static boolean preferPartialAggregation(Session session)

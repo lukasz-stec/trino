@@ -84,6 +84,7 @@ import static io.trino.SystemSessionProperties.getTaskMinWriterCount;
 import static io.trino.SystemSessionProperties.isDistributedSortEnabled;
 import static io.trino.SystemSessionProperties.isSpillEnabled;
 import static io.trino.SystemSessionProperties.isTaskScaleWritersEnabled;
+import static io.trino.sql.planner.GpuAggregationSupport.isGpuAggregation;
 import static io.trino.sql.planner.SystemPartitioningHandle.FIXED_ARBITRARY_DISTRIBUTION;
 import static io.trino.sql.planner.SystemPartitioningHandle.FIXED_HASH_DISTRIBUTION;
 import static io.trino.sql.planner.SystemPartitioningHandle.SCALED_WRITER_HASH_DISTRIBUTION;
@@ -339,6 +340,11 @@ public class AddLocalExchanges
         public PlanWithProperties visitAggregation(AggregationNode node, StreamPreferredProperties parentPreferences)
         {
             checkState(node.getStep() == AggregationNode.Step.SINGLE, "step of aggregation is expected to be SINGLE, but it is %s", node.getStep());
+
+            if (isGpuAggregation(session, node)) {
+                // all drivers feed the same GPU aggregation, so it does not matter which driver has which rows
+                return planAndEnforceChildren(node, any(), defaultParallelism(session));
+            }
 
             if (node.hasSingleNodeExecutionPreference(session, plannerContext.getMetadata())) {
                 return planAndEnforceChildren(node, singleStream(), defaultParallelism(session));

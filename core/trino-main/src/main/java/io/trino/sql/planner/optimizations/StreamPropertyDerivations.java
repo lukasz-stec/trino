@@ -96,6 +96,7 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import static io.trino.SystemSessionProperties.isSpillEnabled;
 import static io.trino.spi.predicate.TupleDomain.extractFixedValues;
+import static io.trino.sql.planner.GpuAggregationSupport.isGpuAggregation;
 import static io.trino.sql.planner.optimizations.PropertyDerivations.isRoundRobin;
 import static io.trino.sql.planner.optimizations.StreamPropertyDerivations.StreamProperties.StreamDistribution.FIXED;
 import static io.trino.sql.planner.optimizations.StreamPropertyDerivations.StreamProperties.StreamDistribution.MULTIPLE;
@@ -449,6 +450,11 @@ public final class StreamPropertyDerivations
         @Override
         public StreamProperties visitAggregation(AggregationNode node, List<StreamProperties> inputProperties)
         {
+            if (isGpuAggregation(session, node)) {
+                // each driver outputs an arbitrary part of the groups, however the input was distributed
+                return new StreamProperties(MULTIPLE, Optional.empty(), false);
+            }
+
             StreamProperties properties = Iterables.getOnlyElement(inputProperties);
 
             // Only grouped symbols projected symbols are passed through

@@ -27,6 +27,7 @@ import io.airlift.units.Duration;
 import io.trino.Session;
 import io.trino.execution.DynamicFiltersCollector;
 import io.trino.execution.DynamicFiltersCollector.VersionedDynamicFilterDomains;
+import io.trino.execution.StateMachine.StateChangeListener;
 import io.trino.execution.TaskId;
 import io.trino.execution.TaskState;
 import io.trino.execution.TaskStateMachine;
@@ -277,6 +278,12 @@ public class TaskContext
     public boolean isTerminatingOrDone()
     {
         return taskStateMachine.getState().isTerminatingOrDone();
+    }
+
+    /** The listener is called asynchronously, see TaskStateMachine */
+    public void addStateChangeListener(StateChangeListener<TaskState> listener)
+    {
+        taskStateMachine.addStateChangeListener(listener);
     }
 
     public TaskState getState()

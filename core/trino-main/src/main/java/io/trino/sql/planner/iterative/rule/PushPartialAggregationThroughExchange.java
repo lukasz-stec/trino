@@ -47,11 +47,13 @@ import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.base.Verify.verify;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static io.trino.SystemSessionProperties.preferPartialAggregation;
+import static io.trino.sql.planner.GpuAggregationSupport.isGpuAggregation;
 import static io.trino.matching.Capture.newCapture;
 import static io.trino.sql.planner.iterative.rule.PushProjectionThroughExchange.isSymbolToSymbolProjection;
 import static io.trino.sql.planner.plan.AggregationNode.Step.FINAL;
 import static io.trino.sql.planner.plan.AggregationNode.Step.PARTIAL;
 import static io.trino.sql.planner.plan.AggregationNode.Step.SINGLE;
+import static io.trino.sql.planner.plan.ExchangeNode.Scope.REMOTE;
 import static io.trino.sql.planner.plan.ExchangeNode.Type.GATHER;
 import static io.trino.sql.planner.plan.ExchangeNode.Type.REPARTITION;
 import static io.trino.sql.planner.plan.Patterns.aggregation;
@@ -154,6 +156,12 @@ public class PushPartialAggregationThroughExchange
             return Optional.empty();
         }
 
+        boolean gpu = isGpuAggregation(context.getSession(), aggregationNode);
+        if (gpu && exchangeNode.getScope() != REMOTE) {
+            // Within a task all drivers feed the same GPU aggregation. A partial one only pays off to send less to other nodes.
+            return Optional.empty();
+        }
+
         // partial aggregation can only be pushed through exchange that doesn't change
         // the cardinality of the stream (i.e., gather or repartition)
         if ((exchangeNode.getType() != GATHER && exchangeNode.getType() != REPARTITION) ||
@@ -178,7 +186,7 @@ public class PushPartialAggregationThroughExchange
         }
 
         return switch (aggregationNode.getStep()) {
-            case SINGLE -> Optional.of(split(aggregationNode, context)); // Split it into a FINAL on top of a PARTIAL and
+            case SINGLE -> Optional.of(gpu ? splitForGpu(aggregationNode, context) : split(aggregationNode, context)); // Split it into a FINAL on top of a PARTIAL and
             case PARTIAL -> Optional.of(pushPartial(aggregationNode, exchangeNode, context)); // Push it underneath each branch of the exchange
             default -> Optional.empty();
         };
@@ -236,6 +244,13 @@ public class PushPartialAggregationThroughExchange
                 partials,
                 ImmutableList.copyOf(Collections.nCopies(partials.size(), aggregation.getOutputSymbols())),
                 Optional.empty());
+    }
+
+    private PlanNode splitForGpu(AggregationNode node, Rule.Context context)
+    {
+        return AggregationNode.builderFrom((AggregationNode) split(node, context))
+                .setGpuFinal(true)
+                .build();
     }
 
     private PlanNode split(AggregationNode node, Rule.Context context)
