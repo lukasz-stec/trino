@@ -5,8 +5,9 @@ with `count(*)`, `count(x)` and `sum(x)` of one `bigint` column on an NVIDIA GPU
 `core/trino-main`, package `io.trino.operator.gpu`; the planner's rules are in `GpuAggregationSupport`.
 
 - `native/`: the CUDA library. `gpu_groupby.cu` is the C interface that Java calls, `groupby_common.cuh`
-  has the kernels, including some that only stand-alone benchmarks use
+  has the kernels, including some that only the benchmarks use
 - `test/`: tests, as programs with a `main` method. They are not part of Trino's Maven build
+- `bench/`: benchmarks against Trino's own operators and libcudf, and their results. See [bench/README.md](bench/README.md)
 
 ## Build and test
 
