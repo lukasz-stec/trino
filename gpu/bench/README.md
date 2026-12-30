@@ -9,7 +9,8 @@ the result. Times are in ns per input row unless noted. Results of one PC are in
 | `./run_incremental.sh` | the same with pages arriving from CPU memory, unknown number of keys, and libcudf | `results_incremental.csv` (ms) | 12 min |
 | `./run_jmh.sh` | Trino's `BigintGroupByHash` and `FlatGroupByHash` with accumulators, and `BenchmarkGroupByHash` | `results_jmh.csv` | 8 min |
 | `./run_parallel.sh` | the query on Trino's operators with 8 threads, including splitting rows between threads | `results_parallel.csv` | 11 min |
-| `./run_sql.sh` | whole SQL queries on a Trino server, GPU on and off | `results_sql.csv` | 7 min |
+| `./run_sql.sh` | whole SQL queries on a Trino server, GPU on and off | `results_sql.csv` | 9 min |
+| `MODES=gpu CSV=results_sql_gpu_only.csv ./run_sql.sh` | only the GPU, without CPU queries in between | `results_sql_gpu_only.csv` | 1 min |
 | `NODES=2 MODES=cpu,cpu-raw,gpu-exchange,gpu CSV=results_sql_2nodes.csv ./run_sql.sh` | the same with two nodes in one process | `results_sql_2nodes.csv` | 3 min |
 
 `SqlExplain` prints the plan and the GPU operators of a query.
@@ -42,33 +43,34 @@ Without `cudf/`, the scripts report the libcudf cases as failed and run the rest
 
 ## Results
 
-Ryzen 7 7800X3D (8 cores), GeForce RTX 5070 Ti (16 GB, PCIe 4 x16), WSL2, Trino 484, December 2026.
+Ryzen 7 7800X3D (8 cores), GeForce RTX 5070 Ti (16 GB, PCIe 4 x16), WSL2, Trino 484, all measured on 30 December 2026.
 100M rows, uniform keys, ns per row.
 
 SQL, one node:
 
 | Keys | 1K | 100K | 1M | 10M | 50M | all unique |
 |---|---|---|---|---|---|---|
-| Trino default | 2.8 | 4.7 | 37 | 45 | 56 | 57 |
-| Trino without partial aggregation | 18 | 18 | 19 | 31 | 47 | - |
-| GPU | 1.3 | 1.3 | 1.4 | 4.0 | 5.0 | 9.9 |
+| Trino default | 2.7 | 4.7 | 39 | 47 | 56 | 57 |
+| Trino without partial aggregation | 18 | 18 | 20 | 32 | 49 | 67 |
+| GPU | 1.4 | 1.3 | 2.8 | 3.2 | 4.6 | 9.3 |
+| GPU, no CPU queries in between | 1.7 | 1.5 | 1.5 | 1.9 | 3.1 | 7.7 |
 
 SQL, two nodes in one process, which share the CPU and the GPU:
 
 | Keys | 1K | 100K | 1M | 10M | 50M | all unique |
 |---|---|---|---|---|---|---|
-| Trino default | 1.8 | 3.8 | 27 | 33 | 40 | 44 |
-| Trino without partial aggregation | 12 | 12 | 13 | 23 | 35 | 48 |
-| GPU after the exchange only | 10 | 9.9 | 9.7 | 11 | 17 | 28 |
-| GPU before and after the exchange | 1.8 | 1.6 | 1.7 | 5.4 | 13 | 21 |
+| Trino default | 1.9 | 3.4 | 27 | 34 | 42 | 45 |
+| Trino without partial aggregation | 11 | 11 | 13 | 25 | 35 | 47 |
+| GPU after the exchange only | 9.6 | 9.5 | 9.4 | 11 | 17 | 26 |
+| GPU before and after the exchange | 2.0 | 1.6 | 1.7 | 5.1 | 13 | 20 |
 
 Operators without SQL, 8 threads:
 
 | Keys | 1K | 100K | 1M | 10M | 50M |
 |---|---|---|---|---|---|
-| Trino, partial and final (default) | 0.90 | 1.9 | 22 | 22 | 31 |
-| Trino, all rows exchanged between threads | 2.8 | 3.0 | 3.6 | 15 | 22 |
-| GPU, called from Java | 0.79 | 0.78 | 0.89 | 1.5 | 2.7 |
+| Trino, partial and final (default) | 0.99 | 2.0 | 21 | 22 | 31 |
+| Trino, all rows exchanged between threads | 2.8 | 2.9 | 3.5 | 15 | 23 |
+| GPU, called from Java | 0.83 | 0.78 | 0.92 | 1.5 | 2.5 |
 
 - 1M keys is a bad case for Trino's default: 79% of the rows leave the partial step, just below the 80% at which
   Trino turns it off
@@ -77,8 +79,7 @@ Operators without SQL, 8 threads:
 ## Limits of these numbers
 
 - One PC, no real network between nodes, synthetic data
-- `results_bench.txt` was measured while the desktop used some of the GPU, so it is somewhat pessimistic
-- `results_incremental.csv`, `results_jmh.csv` and the source `c++` in `results_parallel.csv` were measured before
-  the hash tables got a random seed; `groupby_bench` showed no difference in speed from that change
-- `results_jmh.csv` was measured with the released Trino 484, these scripts use the classes of this branch
+- In SQL, GPU queries that run directly after CPU queries vary by up to 2x between runs (1M keys: 214-314 ms, and
+  144-147 ms without CPU queries in between). The cause was not investigated
+- `results_jmh.csv` and `results_parallel.csv` were measured with the released Trino 484, these scripts use the classes of this branch
 - Some JMH errors are large, because there are few iterations: see the column `error`

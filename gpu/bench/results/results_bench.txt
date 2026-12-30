@@ -2,167 +2,167 @@
 GPU: NVIDIA GeForce RTX 5070 Ti | 100000000 rows (1.6 GB of key+value input) | skew 1 (uniform)
 
 K = 16 possible keys -> 16 groups   (checksums 79123e9035f02af5 87fd758532a8e9f7)
-  sort (CUB)       41.23 ms      2425 Mrows/s      39 GB/s   OK
-  hash basic       10.09 ms      9910 Mrows/s     159 GB/s   OK
-  hash AoS         13.98 ms      7151 Mrows/s     114 GB/s   OK
-  hash smem         2.64 ms     37941 Mrows/s     607 GB/s   OK
-  hash part        68.59 ms      1458 Mrows/s      23 GB/s   OK
-  auto (smem)       2.51 ms     39762 Mrows/s     636 GB/s   OK
-  stream 1page      3.27 ms     30590 Mrows/s     489 GB/s   OK  [stayed smem]
-  stream pages      8.49 ms     11776 Mrows/s     188 GB/s   OK  [stayed smem]
+  sort (CUB)       38.90 ms      2571 Mrows/s      41 GB/s   OK
+  hash basic        9.52 ms     10509 Mrows/s     168 GB/s   OK
+  hash AoS         10.49 ms      9530 Mrows/s     152 GB/s   OK
+  hash smem         2.41 ms     41448 Mrows/s     663 GB/s   OK
+  hash part        60.19 ms      1661 Mrows/s      27 GB/s   OK
+  auto (smem)       2.41 ms     41509 Mrows/s     664 GB/s   OK
+  stream 1page      2.95 ms     33915 Mrows/s     543 GB/s   OK  [stayed smem]
+  stream pages      7.65 ms     13079 Mrows/s     209 GB/s   OK  [stayed smem]
 
 K = 1000 possible keys -> 1000 groups   (checksums 653d203098813cd9 b01298763df1a9ac)
-  sort (CUB)       41.24 ms      2425 Mrows/s      39 GB/s   OK
-  hash basic       15.48 ms      6458 Mrows/s     103 GB/s   OK
-  hash AoS         16.44 ms      6085 Mrows/s      97 GB/s   OK
-  hash smem         3.55 ms     28171 Mrows/s     451 GB/s   OK
-  hash part        13.25 ms      7548 Mrows/s     121 GB/s   OK
-  auto (smem)       3.52 ms     28445 Mrows/s     455 GB/s   OK
-  stream 1page      4.16 ms     24054 Mrows/s     385 GB/s   OK  [stayed smem]
-  stream pages     10.29 ms      9719 Mrows/s     156 GB/s   OK  [stayed smem]
+  sort (CUB)       38.49 ms      2598 Mrows/s      42 GB/s   OK
+  hash basic       14.73 ms      6788 Mrows/s     109 GB/s   OK
+  hash AoS         16.46 ms      6076 Mrows/s      97 GB/s   OK
+  hash smem         3.17 ms     31542 Mrows/s     505 GB/s   OK
+  hash part        11.98 ms      8347 Mrows/s     134 GB/s   OK
+  auto (smem)       3.17 ms     31555 Mrows/s     505 GB/s   OK
+  stream 1page      3.76 ms     26599 Mrows/s     426 GB/s   OK  [stayed smem]
+  stream pages      9.12 ms     10968 Mrows/s     175 GB/s   OK  [stayed smem]
 
 K = 100000 possible keys -> 100000 groups   (checksums 8304511a9c717162 5fb4fdcfbb47acb6)
-  sort (CUB)       41.48 ms      2411 Mrows/s      39 GB/s   OK
-  hash basic       15.82 ms      6321 Mrows/s     101 GB/s   OK
-  hash AoS          7.56 ms     13232 Mrows/s     212 GB/s   OK
-  hash smem         6.63 ms     15078 Mrows/s     241 GB/s   OK
-  hash part        12.51 ms      7992 Mrows/s     128 GB/s   OK
-  auto (smem)       7.20 ms     13883 Mrows/s     222 GB/s   OK
-  stream 1page      6.69 ms     14948 Mrows/s     239 GB/s   OK  [stayed smem]
-  stream pages     14.12 ms      7080 Mrows/s     113 GB/s   OK  [stayed smem]
+  sort (CUB)       38.62 ms      2590 Mrows/s      41 GB/s   OK
+  hash basic       14.69 ms      6806 Mrows/s     109 GB/s   OK
+  hash AoS          7.37 ms     13572 Mrows/s     217 GB/s   OK
+  hash smem         6.50 ms     15376 Mrows/s     246 GB/s   OK
+  hash part        11.41 ms      8761 Mrows/s     140 GB/s   OK
+  auto (smem)       6.51 ms     15361 Mrows/s     246 GB/s   OK
+  stream 1page      6.43 ms     15541 Mrows/s     249 GB/s   OK  [stayed smem]
+  stream pages     13.68 ms      7309 Mrows/s     117 GB/s   OK  [stayed smem]
 
 K = 1000000 possible keys -> 1000000 groups   (checksums 373c2aaab6a0a251 05641a63adfe660f)
-  sort (CUB)       41.51 ms      2409 Mrows/s      39 GB/s   OK
-  hash basic       54.07 ms      1850 Mrows/s      30 GB/s   OK
-  hash AoS         21.12 ms      4735 Mrows/s      76 GB/s   OK
-  hash smem        21.56 ms      4639 Mrows/s      74 GB/s   OK
-  hash part        16.69 ms      5992 Mrows/s      96 GB/s   OK
-  auto (smem)      21.61 ms      4627 Mrows/s      74 GB/s   OK
-  stream 1page     22.73 ms      4399 Mrows/s      70 GB/s   OK  [stayed smem]
-  stream pages     32.17 ms      3108 Mrows/s      50 GB/s   OK  [stayed smem]
+  sort (CUB)       38.74 ms      2581 Mrows/s      41 GB/s   OK
+  hash basic       50.32 ms      1987 Mrows/s      32 GB/s   OK
+  hash AoS         19.63 ms      5095 Mrows/s      82 GB/s   OK
+  hash smem        20.27 ms      4934 Mrows/s      79 GB/s   OK
+  hash part        15.55 ms      6432 Mrows/s     103 GB/s   OK
+  auto (smem)      20.23 ms      4944 Mrows/s      79 GB/s   OK
+  stream 1page     21.02 ms      4757 Mrows/s      76 GB/s   OK  [stayed smem]
+  stream pages     30.14 ms      3318 Mrows/s      53 GB/s   OK  [stayed smem]
 
 K = 10000000 possible keys -> 9999583 groups   (checksums 683927a5a0e26538 ed0e7ab5ef587490)
-  sort (CUB)       42.54 ms      2351 Mrows/s      38 GB/s   OK
-  hash basic      110.06 ms       909 Mrows/s      15 GB/s   OK
-  hash AoS         49.40 ms      2024 Mrows/s      32 GB/s   OK
-  hash smem        46.21 ms      2164 Mrows/s      35 GB/s   OK
-  hash part        16.53 ms      6049 Mrows/s      97 GB/s   OK
-  auto (part)      16.89 ms      5921 Mrows/s      95 GB/s   OK
-  stream 1page     22.21 ms      4503 Mrows/s      72 GB/s   OK  [switched to part, 1 merge(s), 0 hot chunks]
-  stream pages     22.64 ms      4418 Mrows/s      71 GB/s   OK  [switched to part, 1 merge(s), 0 hot chunks]
+  sort (CUB)       39.66 ms      2522 Mrows/s      40 GB/s   OK
+  hash basic      102.88 ms       972 Mrows/s      16 GB/s   OK
+  hash AoS         46.01 ms      2173 Mrows/s      35 GB/s   OK
+  hash smem        43.63 ms      2292 Mrows/s      37 GB/s   OK
+  hash part        15.90 ms      6289 Mrows/s     101 GB/s   OK
+  auto (part)      15.88 ms      6299 Mrows/s     101 GB/s   OK
+  stream 1page     20.48 ms      4884 Mrows/s      78 GB/s   OK  [switched to part, 1 merge(s), 0 hot chunks]
+  stream pages     20.94 ms      4774 Mrows/s      76 GB/s   OK  [switched to part, 1 merge(s), 0 hot chunks]
 
 K = 50000000 possible keys -> 43238050 groups   (checksums 9449dfe58badf2ef 6cfeabc555056acd)
-  sort (CUB)       44.57 ms      2244 Mrows/s      36 GB/s   OK
-  hash basic      132.67 ms       754 Mrows/s      12 GB/s   OK
-  hash AoS         62.88 ms      1590 Mrows/s      25 GB/s   OK
-  hash smem        57.36 ms      1743 Mrows/s      28 GB/s   OK
-  hash part        19.52 ms      5122 Mrows/s      82 GB/s   OK
-  auto (part)      19.56 ms      5113 Mrows/s      82 GB/s   OK
-  stream 1page     23.47 ms      4260 Mrows/s      68 GB/s   OK  [switched to part, 1 merge(s), 0 hot chunks]
-  stream pages     23.38 ms      4277 Mrows/s      68 GB/s   OK  [switched to part, 1 merge(s), 0 hot chunks]
+  sort (CUB)       41.65 ms      2401 Mrows/s      38 GB/s   OK
+  hash basic      123.91 ms       807 Mrows/s      13 GB/s   OK
+  hash AoS         58.39 ms      1713 Mrows/s      27 GB/s   OK
+  hash smem        54.12 ms      1848 Mrows/s      30 GB/s   OK
+  hash part        17.74 ms      5638 Mrows/s      90 GB/s   OK
+  auto (part)      17.73 ms      5639 Mrows/s      90 GB/s   OK
+  stream 1page     21.31 ms      4692 Mrows/s      75 GB/s   OK  [switched to part, 1 merge(s), 0 hot chunks]
+  stream pages     21.63 ms      4623 Mrows/s      74 GB/s   OK  [switched to part, 1 merge(s), 0 hot chunks]
 
 === cudf/groupby_cudf 100 1
 GPU: NVIDIA GeForce RTX 5070 Ti | 100000000 rows (1.6 GB of key+value input) | skew 1 (uniform) | libcudf 26.10.02
 
 K = 16 possible keys -> 16 groups   (checksums 79123e9035f02af5 87fd758532a8e9f7)
-  libcudf          13.17 ms      7591 Mrows/s     121 GB/s   rows OK
+  libcudf          11.97 ms      8354 Mrows/s     134 GB/s   rows OK
 
 K = 1000 possible keys -> 1000 groups   (checksums 653d203098813cd9 b01298763df1a9ac)
-  libcudf          21.58 ms      4634 Mrows/s      74 GB/s   rows OK
+  libcudf          17.88 ms      5593 Mrows/s      89 GB/s   rows OK
 
 K = 100000 possible keys -> 100000 groups   (checksums 8304511a9c717162 5fb4fdcfbb47acb6)
-  libcudf          20.53 ms      4870 Mrows/s      78 GB/s   rows OK
+  libcudf          18.05 ms      5541 Mrows/s      89 GB/s   rows OK
 
 K = 1000000 possible keys -> 1000000 groups   (checksums 373c2aaab6a0a251 05641a63adfe660f)
-  libcudf          70.88 ms      1411 Mrows/s      23 GB/s   rows OK
+  libcudf          65.17 ms      1534 Mrows/s      25 GB/s   rows OK
 
 K = 10000000 possible keys -> 9999583 groups   (checksums 683927a5a0e26538 ed0e7ab5ef587490)
-  libcudf         119.16 ms       839 Mrows/s      13 GB/s   rows OK
+  libcudf         112.19 ms       891 Mrows/s      14 GB/s   rows OK
 
 K = 50000000 possible keys -> 43238050 groups   (checksums 9449dfe58badf2ef 6cfeabc555056acd)
-  libcudf         118.02 ms       847 Mrows/s      14 GB/s   rows OK
+  libcudf         110.86 ms       902 Mrows/s      14 GB/s   rows OK
 
 === groupby_bench 100 4
 GPU: NVIDIA GeForce RTX 5070 Ti | 100000000 rows (1.6 GB of key+value input) | skew 4
 
 K = 16 possible keys -> 16 groups   (checksums 96713e27bfcef1a7 87fd7588380de643)
-  sort (CUB)       41.71 ms      2397 Mrows/s      38 GB/s   OK
-  hash basic       26.93 ms      3714 Mrows/s      59 GB/s   OK
-  hash AoS          8.53 ms     11722 Mrows/s     188 GB/s   OK
-  hash smem         3.58 ms     27964 Mrows/s     447 GB/s   OK
-  hash part       305.21 ms       328 Mrows/s       5 GB/s   OK
-  auto (smem)       3.23 ms     30969 Mrows/s     496 GB/s   OK
-  stream 1page      3.81 ms     26213 Mrows/s     419 GB/s   OK  [stayed smem]
-  stream pages      9.37 ms     10672 Mrows/s     171 GB/s   OK  [stayed smem]
+  sort (CUB)       38.36 ms      2607 Mrows/s      42 GB/s   OK
+  hash basic       25.05 ms      3992 Mrows/s      64 GB/s   OK
+  hash AoS          6.10 ms     16390 Mrows/s     262 GB/s   OK
+  hash smem         3.23 ms     30993 Mrows/s     496 GB/s   OK
+  hash part       292.76 ms       342 Mrows/s       5 GB/s   OK
+  auto (smem)       3.23 ms     31000 Mrows/s     496 GB/s   OK
+  stream 1page      3.76 ms     26596 Mrows/s     426 GB/s   OK  [stayed smem]
+  stream pages      8.55 ms     11696 Mrows/s     187 GB/s   OK  [stayed smem]
 
 K = 1000 possible keys -> 1000 groups   (checksums fa4303de58570a17 b01298781a4bb2e0)
-  sort (CUB)       41.33 ms      2419 Mrows/s      39 GB/s   OK
-  hash basic       19.62 ms      5097 Mrows/s      82 GB/s   OK
-  hash AoS         14.99 ms      6673 Mrows/s     107 GB/s   OK
-  hash smem         3.46 ms     28923 Mrows/s     463 GB/s   OK
-  hash part       122.84 ms       814 Mrows/s      13 GB/s   OK
-  auto (smem)       3.18 ms     31475 Mrows/s     504 GB/s   OK
-  stream 1page      3.80 ms     26343 Mrows/s     421 GB/s   OK  [stayed smem]
-  stream pages      9.59 ms     10425 Mrows/s     167 GB/s   OK  [stayed smem]
+  sort (CUB)       38.49 ms      2598 Mrows/s      42 GB/s   OK
+  hash basic       18.39 ms      5438 Mrows/s      87 GB/s   OK
+  hash AoS         12.58 ms      7949 Mrows/s     127 GB/s   OK
+  hash smem         3.12 ms     32033 Mrows/s     513 GB/s   OK
+  hash part       110.56 ms       905 Mrows/s      14 GB/s   OK
+  auto (smem)       3.12 ms     32022 Mrows/s     512 GB/s   OK
+  stream 1page      3.72 ms     26873 Mrows/s     430 GB/s   OK  [stayed smem]
+  stream pages      9.12 ms     10970 Mrows/s     176 GB/s   OK  [stayed smem]
 
 K = 100000 possible keys -> 100000 groups   (checksums 9b6943e2abf91b2b 5fb4fdd0293a8e02)
-  sort (CUB)       41.56 ms      2406 Mrows/s      38 GB/s   OK
-  hash basic       21.55 ms      4641 Mrows/s      74 GB/s   OK
-  hash AoS         12.83 ms      7795 Mrows/s     125 GB/s   OK
-  hash smem         5.76 ms     17363 Mrows/s     278 GB/s   OK
-  hash part        47.95 ms      2086 Mrows/s      33 GB/s   OK
-  auto (smem)       5.70 ms     17556 Mrows/s     281 GB/s   OK
-  stream 1page      5.54 ms     18052 Mrows/s     289 GB/s   OK  [stayed smem]
-  stream pages     13.33 ms      7501 Mrows/s     120 GB/s   OK  [stayed smem]
+  sort (CUB)       38.58 ms      2592 Mrows/s      41 GB/s   OK
+  hash basic       18.80 ms      5321 Mrows/s      85 GB/s   OK
+  hash AoS         10.60 ms      9432 Mrows/s     151 GB/s   OK
+  hash smem         5.30 ms     18880 Mrows/s     302 GB/s   OK
+  hash part        42.32 ms      2363 Mrows/s      38 GB/s   OK
+  auto (smem)       5.30 ms     18873 Mrows/s     302 GB/s   OK
+  stream 1page      5.38 ms     18593 Mrows/s     297 GB/s   OK  [stayed smem]
+  stream pages     12.34 ms      8103 Mrows/s     130 GB/s   OK  [stayed smem]
 
 K = 1000000 possible keys -> 1000000 groups   (checksums 4c4f169048042290 05641a63dd59dab1)
-  sort (CUB)       41.42 ms      2415 Mrows/s      39 GB/s   OK
-  hash basic       47.52 ms      2104 Mrows/s      34 GB/s   OK
-  hash AoS         13.71 ms      7293 Mrows/s     117 GB/s   OK
-  hash smem        13.39 ms      7469 Mrows/s     120 GB/s   OK
-  hash part        36.31 ms      2754 Mrows/s      44 GB/s   OK
-  auto (smem)      13.41 ms      7458 Mrows/s     119 GB/s   OK
-  stream 1page     14.25 ms      7019 Mrows/s     112 GB/s   OK  [stayed smem]
-  stream pages     23.18 ms      4314 Mrows/s      69 GB/s   OK  [stayed smem]
+  sort (CUB)       38.73 ms      2582 Mrows/s      41 GB/s   OK
+  hash basic       44.08 ms      2269 Mrows/s      36 GB/s   OK
+  hash AoS         12.87 ms      7770 Mrows/s     124 GB/s   OK
+  hash smem        12.74 ms      7848 Mrows/s     126 GB/s   OK
+  hash part        32.66 ms      3062 Mrows/s      49 GB/s   OK
+  auto (smem)      12.72 ms      7863 Mrows/s     126 GB/s   OK
+  stream 1page     13.50 ms      7408 Mrows/s     119 GB/s   OK  [stayed smem]
+  stream pages     21.95 ms      4556 Mrows/s      73 GB/s   OK  [stayed smem]
 
 K = 10000000 possible keys -> 9753654 groups   (checksums 3c815ea8bea98162 cd2db1d5544dca07)
-  sort (CUB)       42.17 ms      2371 Mrows/s      38 GB/s   OK
-  hash basic       94.27 ms      1061 Mrows/s      17 GB/s   OK
-  hash AoS         39.81 ms      2512 Mrows/s      40 GB/s   OK
-  hash smem        36.01 ms      2777 Mrows/s      44 GB/s   OK
-  hash part        27.81 ms      3596 Mrows/s      58 GB/s   OK
-  auto (part)      28.24 ms      3541 Mrows/s      57 GB/s   OK
-  stream 1page     22.16 ms      4512 Mrows/s      72 GB/s   OK  [switched to part, 1 merge(s), 392 hot chunks]
-  stream pages     22.97 ms      4354 Mrows/s      70 GB/s   OK  [switched to part, 1 merge(s), 392 hot chunks]
+  sort (CUB)       39.49 ms      2533 Mrows/s      41 GB/s   OK
+  hash basic       88.77 ms      1127 Mrows/s      18 GB/s   OK
+  hash AoS         36.52 ms      2738 Mrows/s      44 GB/s   OK
+  hash smem        33.79 ms      2960 Mrows/s      47 GB/s   OK
+  hash part        25.13 ms      3980 Mrows/s      64 GB/s   OK
+  auto (part)      25.10 ms      3983 Mrows/s      64 GB/s   OK
+  stream 1page     20.48 ms      4882 Mrows/s      78 GB/s   OK  [switched to part, 1 merge(s), 392 hot chunks]
+  stream pages     20.96 ms      4771 Mrows/s      76 GB/s   OK  [switched to part, 1 merge(s), 392 hot chunks]
 
 K = 50000000 possible keys -> 31122211 groups   (checksums e0ccbdcea316c6bc 64ac1e1d926afeee)
-  sort (CUB)       43.73 ms      2287 Mrows/s      37 GB/s   OK
-  hash basic      117.40 ms       852 Mrows/s      14 GB/s   OK
-  hash AoS         57.71 ms      1733 Mrows/s      28 GB/s   OK
-  hash smem        51.04 ms      1959 Mrows/s      31 GB/s   OK
-  hash part        28.67 ms      3488 Mrows/s      56 GB/s   OK
-  auto (part)      28.96 ms      3453 Mrows/s      55 GB/s   OK
-  stream 1page     24.31 ms      4113 Mrows/s      66 GB/s   OK  [switched to part, 1 merge(s), 228 hot chunks]
-  stream pages     24.93 ms      4011 Mrows/s      64 GB/s   OK  [switched to part, 1 merge(s), 228 hot chunks]
+  sort (CUB)       40.83 ms      2449 Mrows/s      39 GB/s   OK
+  hash basic      108.04 ms       926 Mrows/s      15 GB/s   OK
+  hash AoS         50.57 ms      1978 Mrows/s      32 GB/s   OK
+  hash smem        46.85 ms      2134 Mrows/s      34 GB/s   OK
+  hash part        23.28 ms      4296 Mrows/s      69 GB/s   OK
+  auto (part)      23.30 ms      4292 Mrows/s      69 GB/s   OK
+  stream 1page     21.16 ms      4725 Mrows/s      76 GB/s   OK  [switched to part, 1 merge(s), 228 hot chunks]
+  stream pages     21.49 ms      4653 Mrows/s      74 GB/s   OK  [switched to part, 1 merge(s), 228 hot chunks]
 
 === cudf/groupby_cudf 100 4
 GPU: NVIDIA GeForce RTX 5070 Ti | 100000000 rows (1.6 GB of key+value input) | skew 4 | libcudf 26.10.02
 
 K = 16 possible keys -> 16 groups   (checksums 96713e27bfcef1a7 87fd7588380de643)
-  libcudf          13.07 ms      7652 Mrows/s     122 GB/s   rows OK
+  libcudf          11.89 ms      8410 Mrows/s     135 GB/s   rows OK
 
 K = 1000 possible keys -> 1000 groups   (checksums fa4303de58570a17 b01298781a4bb2e0)
-  libcudf          27.44 ms      3645 Mrows/s      58 GB/s   rows OK
+  libcudf          24.73 ms      4044 Mrows/s      65 GB/s   rows OK
 
 K = 100000 possible keys -> 100000 groups   (checksums 9b6943e2abf91b2b 5fb4fdd0293a8e02)
-  libcudf          22.90 ms      4366 Mrows/s      70 GB/s   rows OK
+  libcudf          20.92 ms      4780 Mrows/s      76 GB/s   rows OK
 
 K = 1000000 possible keys -> 1000000 groups   (checksums 4c4f169048042290 05641a63dd59dab1)
-  libcudf          50.39 ms      1984 Mrows/s      32 GB/s   rows OK
+  libcudf          46.78 ms      2137 Mrows/s      34 GB/s   rows OK
 
 K = 10000000 possible keys -> 9753654 groups   (checksums 3c815ea8bea98162 cd2db1d5544dca07)
-  libcudf          95.18 ms      1051 Mrows/s      17 GB/s   rows OK
+  libcudf          88.89 ms      1125 Mrows/s      18 GB/s   rows OK
 
 K = 50000000 possible keys -> 31122211 groups   (checksums e0ccbdcea316c6bc 64ac1e1d926afeee)
-  libcudf         106.01 ms       943 Mrows/s      15 GB/s   rows OK
+  libcudf          99.25 ms      1008 Mrows/s      16 GB/s   rows OK
 
