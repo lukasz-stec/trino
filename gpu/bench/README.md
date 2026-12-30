@@ -79,7 +79,9 @@ Operators without SQL, 8 threads:
 ## Limits of these numbers
 
 - One PC, no real network between nodes, synthetic data
-- In SQL, GPU queries that run directly after CPU queries vary by up to 2x between runs (1M keys: 214-314 ms, and
-  144-147 ms without CPU queries in between). The cause was not investigated
+- On one node, the row "GPU" includes waking up the GPU. During the CPU queries before it, the GPU has no work, and
+  after more than about 5 s its memory clock drops from 14001 to 405-810 MHz. The next query then takes 130-200 ms
+  longer, whatever its size. This happens from 1M keys on, where the CPU queries take long enough. Waiting 12 s without
+  any CPU query has the same effect, and a second GPU query right after the first is fast again
 - `results_jmh.csv` and `results_parallel.csv` were measured with the released Trino 484, these scripts use the classes of this branch
 - Some JMH errors are large, because there are few iterations: see the column `error`
