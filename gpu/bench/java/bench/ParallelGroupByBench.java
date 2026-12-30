@@ -26,6 +26,7 @@ import io.trino.operator.PipelineContext;
 import io.trino.operator.TaskContext;
 import io.trino.operator.aggregation.AggregatorFactory;
 import io.trino.operator.aggregation.TestingAggregationFunction;
+import io.trino.operator.aggregation.builder.FusedAggregationCompiler;
 import io.trino.operator.aggregation.partial.PartialAggregationController;
 import io.trino.operator.exchange.LocalExchange;
 import io.trino.operator.exchange.LocalExchange.LocalExchangeSinkFactory;
@@ -100,6 +101,7 @@ public class ParallelGroupByBench
     private static final TypeOperators TYPE_OPERATORS = new TypeOperators();
     private static final NullSafeHashCompiler HASH_COMPILER = new NullSafeHashCompiler(TYPE_OPERATORS);
     private static final FlatHashStrategyCompiler FLAT_COMPILER = new FlatHashStrategyCompiler(TYPE_OPERATORS, HASH_COMPILER);
+    private static final FusedAggregationCompiler FUSED_COMPILER = new FusedAggregationCompiler();
     private static final Session SESSION = testSessionBuilder().build();
 
     @Param("100000000")
@@ -248,6 +250,7 @@ public class ParallelGroupByBench
                 EXPECTED_GROUPS,
                 partial ? Optional.of(MAX_PARTIAL_MEMORY) : Optional.empty(),
                 FLAT_COMPILER,
+                FUSED_COMPILER,
                 partial ? Optional.of(new PartialAggregationController(MAX_PARTIAL_MEMORY, UNIQUE_ROWS_RATIO)) : Optional.empty());
     }
 

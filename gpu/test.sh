@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Correctness of the GPU aggregation: the shared aggregation alone, and SQL on Trino servers (1 node,
-# 3 nodes) at the same time, then running out of GPU memory. Build first, see README.md
+# 3 nodes) at the same time, SQL with Trino's V2 engine enabled, then running out of GPU memory.
+# Build first, see README.md
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"; O="$PWD/target"; JAVA="${JAVA_HOME:?}/bin/java"
 FORK="$(ls ../core/trino-main/target/trino-main-*.jar | grep -v "tests\|sources\|javadoc")"
@@ -18,6 +19,7 @@ run sql-1-node 7g "${SMALL[@]}" bench.SqlTest 0 & b=$!
 run sql-3-nodes 8g "${SMALL[@]}" bench.SqlTest 2 & c=$!
 failed=0
 for p in $a $b $c; do wait $p || failed=1; done
+run sql-3-nodes-v2 8g "${SMALL[@]}" -Dv2=true bench.SqlTest 2 || failed=1
 run gpu-memory 18g bench.GpuMemoryTest || failed=1   # alone, because it fills the GPU
-cat "$O"/test-{aggregation,sql-1-node,sql-3-nodes,gpu-memory}.log.short
+cat "$O"/test-{aggregation,sql-1-node,sql-3-nodes,sql-3-nodes-v2,gpu-memory}.log.short
 exit $failed

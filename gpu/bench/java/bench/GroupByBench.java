@@ -16,7 +16,6 @@ package bench;
 import com.google.common.collect.ImmutableList;
 import io.trino.metadata.TestingFunctionResolution;
 import io.trino.operator.AggregationMetrics;
-import io.trino.operator.BigintGroupByHash;
 import io.trino.operator.FlatGroupByHash;
 import io.trino.operator.FlatHashStrategyCompiler;
 import io.trino.operator.GroupByHash;
@@ -131,7 +130,8 @@ public class GroupByBench
     private GroupByHash createHash()
     {
         return switch (hash) {
-            case "BIGINT" -> new BigintGroupByHash(EXPECTED_SIZE, NOOP);
+            // BigintGroupByHash in Trino 484, LongGroupByHash later
+            case "BIGINT" -> GroupByHash.createGroupByHash(ImmutableList.of(BIGINT), false, EXPECTED_SIZE, false, FLAT_COMPILER, NOOP);
             case "FLAT" -> new FlatGroupByHash(ImmutableList.of(BIGINT), false, EXPECTED_SIZE, false, FLAT_COMPILER, NOOP);
             default -> throw new IllegalArgumentException(hash);
         };

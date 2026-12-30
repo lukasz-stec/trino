@@ -43,7 +43,9 @@ Without `cudf/`, the scripts report the libcudf cases as failed and run the rest
 
 ## Results
 
-Ryzen 7 7800X3D (8 cores), GeForce RTX 5070 Ti (16 GB, PCIe 4 x16), WSL2, Trino 484, all measured on 30 December 2026.
+Ryzen 7 7800X3D (8 cores), GeForce RTX 5070 Ti (16 GB, PCIe 4 x16), WSL2, Trino 484, all measured on 30 December 2026,
+before this branch was rebased onto a newer Trino. Trino has changed its aggregation since then, for example
+`BigintGroupByHash` became `LongGroupByHash`, so its times may differ now.
 100M rows, uniform keys, ns per row.
 
 SQL, one node:

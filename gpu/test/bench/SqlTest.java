@@ -49,6 +49,7 @@ public final class SqlTest
                 .addExtraProperty("query.max-memory-per-node", System.getProperty("query-memory", "3GB"))
                 .addExtraProperty("query.max-memory", "50GB")
                 .addExtraProperty("memory.heap-headroom-per-node", "1GB")
+                .addExtraProperties(Boolean.getBoolean("v2") ? Map.of("experimental.v2-execution-enabled", "true", "experimental.thread-per-driver-scheduler-enabled", "true") : Map.of())
                 .build();
         runner.installPlugin(new MemoryPlugin());
         runner.createCatalog("memory", "memory", Map.of("memory.max-data-per-node", System.getProperty("table-memory", "3GB"), "memory.splits-per-node", "16"));
@@ -145,6 +146,8 @@ public final class SqlTest
             check(runner, 1, "SELECT k, sum(v) FROM t WHERE w < 0 GROUP BY k");
             check(runner, 1, "SELECT k + 1, sum(v * 2) + 1 FROM t GROUP BY k + 1 HAVING count(*) > 6");
             check(runner, 1, "SELECT k, sum(w) s FROM t GROUP BY k ORDER BY s DESC, k LIMIT 100");
+            // any 100 groups are right, but they must be complete
+            check(runner, 2, "SELECT count(*) FROM (SELECT k, count(*) c, sum(w) s FROM t WHERE k IS NOT NULL GROUP BY k LIMIT 100) a JOIN (SELECT k, count(*) c, sum(w) s FROM t GROUP BY k) b ON a.k = b.k AND a.c = b.c AND a.s = b.s");
             check(runner, 1, "SELECT count(*), sum(c), sum(s) FROM (SELECT k, count(*) c, sum(v) s FROM t GROUP BY k)");
             check(runner, 1, "SELECT custkey, count(*), sum(orderkey) FROM tpch.sf1.orders GROUP BY custkey");
             check(runner, 1, "SELECT orderkey, sum(partkey) FROM tpch.tiny.lineitem GROUP BY orderkey");

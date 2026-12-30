@@ -9,18 +9,18 @@
     <dependencyManagement>
         <dependencies>
             <dependency>
-                <groupId>io.trino</groupId><artifactId>trino-root</artifactId><version>484</version>
+                <groupId>io.trino</groupId><artifactId>trino-root</artifactId><version>485-SNAPSHOT</version>
                 <type>pom</type><scope>import</scope>
             </dependency>
         </dependencies>
     </dependencyManagement>
 
     <dependencies>
-        <dependency><groupId>io.trino</groupId><artifactId>trino-main</artifactId><version>484</version></dependency>
-        <dependency><groupId>io.trino</groupId><artifactId>trino-spi</artifactId><version>484</version></dependency>
-        <dependency><groupId>io.trino</groupId><artifactId>trino-testing</artifactId><version>484</version></dependency>
-        <dependency><groupId>io.trino</groupId><artifactId>trino-memory</artifactId><version>484</version></dependency>
-        <dependency><groupId>io.trino</groupId><artifactId>trino-tpch</artifactId><version>484</version></dependency>
+        <dependency><groupId>io.trino</groupId><artifactId>trino-main</artifactId><version>485-SNAPSHOT</version></dependency>
+        <dependency><groupId>io.trino</groupId><artifactId>trino-spi</artifactId><version>485-SNAPSHOT</version></dependency>
+        <dependency><groupId>io.trino</groupId><artifactId>trino-testing</artifactId><version>485-SNAPSHOT</version></dependency>
+        <dependency><groupId>io.trino</groupId><artifactId>trino-memory</artifactId><version>485-SNAPSHOT</version></dependency>
+        <dependency><groupId>io.trino</groupId><artifactId>trino-tpch</artifactId><version>485-SNAPSHOT</version></dependency>
     </dependencies>
 
     <build>
