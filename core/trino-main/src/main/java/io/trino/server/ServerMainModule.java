@@ -43,6 +43,7 @@ import io.trino.exchange.ExchangeMetricsCollector;
 import io.trino.execution.DynamicFilterConfig;
 import io.trino.execution.ExplainAnalyzeContext;
 import io.trino.execution.FailureInjector;
+import io.trino.execution.GpuAggregationConfig;
 import io.trino.execution.LocationFactory;
 import io.trino.execution.MemoryRevokingScheduler;
 import io.trino.execution.NoOpFailureInjector;
@@ -260,6 +261,8 @@ public class ServerMainModule
         }
 
         configBinder(binder).bindConfig(OptimizerConfig.class);
+        // only used by the coordinator, but nodes can share a configuration file
+        configBinder(binder).bindConfig(GpuAggregationConfig.class);
         configBinder(binder).bindConfig(ProtocolConfig.class);
 
         binder.bind(SqlParser.class).in(Scopes.SINGLETON);

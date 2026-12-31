@@ -27,9 +27,26 @@ To use the library in a Trino server, add to `etc/jvm.config`:
 --enable-native-access=ALL-UNNAMED
 ```
 
+## GPU memory
+
+Queries wait until there is enough GPU memory for them. Before a query starts, the coordinator reserves the memory
+that it is expected to need on every node, first come, first served, until all its tasks have ended
+(`GpuMemoryAdmission`). Waiting queries are in the state `STARTING`. The setting, in `etc/config.properties`:
+
+```
+gpu-aggregation.max-memory-per-node=12GB   # the default, for a GPU with 16 GB. Leave about 2 GB free
+```
+
+The estimate (`GpuMemoryEstimator`) comes from table statistics: about 0.4 GB up to 1M groups, above that 1 GB + 75 bytes per
+group, twice as much if the values can be null. Without statistics about the key, every row counts as a group. If the number
+of rows is unknown too, the query reserves everything, so such queries run one after another.
+
 ## Limits
 
 - Only tested on one GeForce RTX 5070 Ti, with several nodes only inside one process
 - Trino's experimental V2 engine declines plan fragments with a GPU aggregation, they run on the default engine
-- GPU memory is not part of Trino's memory accounting. A query that does not fit fails; there is no spilling
+- GPU memory is not part of Trino's memory accounting. A query that needs more than there is, or much more than estimated,
+  fails; there is no spilling
+- A query keeps its GPU memory until it has ended, also while the client reads the result slowly. Coordinators and clusters
+  that share a GPU do not know about each other
 - An overflow is an error if the sum, or the partial sum of a node, does not fit into a `bigint`

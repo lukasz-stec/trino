@@ -167,6 +167,12 @@ public final class GpuAggregation
         return PASSED_ROWS.get();
     }
 
+    /** The most bytes of GPU memory that all queries have used at one time since the last call, without the chunks */
+    public static long peakMemory()
+    {
+        return GpuLibrary.peakMemory();
+    }
+
     /** Aggregations in GPU memory, of all queries */
     public static int openCount()
     {

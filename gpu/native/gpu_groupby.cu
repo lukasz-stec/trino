@@ -458,6 +458,14 @@ int gpu_result_open(u64 rows, void** out, void** data) {
     });
 }
 
+// Bytes that all aggregations use, now and at most since the last call. Without the chunks. Only on the thread of gpu_agg_*
+int gpu_memory(u64* used, u64* peak) {
+    *used = devicePool.used;
+    *peak = devicePool.peak;
+    devicePool.peak = devicePool.used;
+    return OK;
+}
+
 int gpu_agg_open(u64 bufferRows, int hasValues, int merging, void** out) {
     return guarded([&] { *out = new Aggregation(bufferRows, hasValues, merging); return OK; });
 }

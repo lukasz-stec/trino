@@ -25,6 +25,7 @@ import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Context;
 import io.trino.Session;
 import io.trino.SystemSessionProperties;
+import io.trino.cost.CachingStatsProvider;
 import io.trino.cost.CachingTableStatsProvider;
 import io.trino.cost.CostCalculator;
 import io.trino.cost.StatsCalculator;
@@ -64,6 +65,7 @@ import io.trino.sql.analyzer.Analysis;
 import io.trino.sql.analyzer.Analyzer;
 import io.trino.sql.analyzer.AnalyzerFactory;
 import io.trino.sql.planner.AdaptivePlanner;
+import io.trino.sql.planner.GpuMemoryEstimator;
 import io.trino.sql.planner.InputExtractor;
 import io.trino.sql.planner.LogicalPlanner;
 import io.trino.sql.planner.NodePartitioningManager;
@@ -96,6 +98,7 @@ import static com.google.common.base.Throwables.throwIfInstanceOf;
 import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
 import static io.airlift.units.DataSize.succinctBytes;
 import static io.airlift.units.Duration.succinctDuration;
+import static io.trino.SystemSessionProperties.getMaxHashPartitionCount;
 import static io.trino.SystemSessionProperties.getRetryPolicy;
 import static io.trino.SystemSessionProperties.isEnableDynamicFiltering;
 import static io.trino.execution.ParameterExtractor.bindParameters;
@@ -107,6 +110,7 @@ import static io.trino.tracing.ScopedSpan.scopedSpan;
 import static java.lang.Thread.currentThread;
 import static java.util.Objects.requireNonNull;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.MINUTES;
 
 @ThreadSafe
 public class SqlQueryExecution
@@ -151,6 +155,7 @@ public class SqlQueryExecution
     private final TaskDescriptorStorage taskDescriptorStorage;
     private final Optional<V2ControlPlane> v2ControlPlane;
     private final PlanOptimizersStatsCollector planOptimizersStatsCollector;
+    private final GpuMemoryAdmission gpuMemoryAdmission;
 
     private SqlQueryExecution(
             PreparedQuery preparedQuery,
@@ -189,7 +194,8 @@ public class SqlQueryExecution
             ExchangeMetricsCollector exchangeMetricsCollector,
             EventDrivenTaskSourceFactory eventDrivenTaskSourceFactory,
             TaskDescriptorStorage taskDescriptorStorage,
-            Optional<V2ControlPlane> v2ControlPlane)
+            Optional<V2ControlPlane> v2ControlPlane,
+            GpuMemoryAdmission gpuMemoryAdmission)
     {
         try (SetThreadName _ = new SetThreadName("Query-" + stateMachine.getQueryId())) {
             this.slug = requireNonNull(slug, "slug is null");
@@ -247,6 +253,64 @@ public class SqlQueryExecution
             this.taskDescriptorStorage = requireNonNull(taskDescriptorStorage, "taskDescriptorStorage is null");
             this.v2ControlPlane = requireNonNull(v2ControlPlane, "v2ControlPlane is null");
             this.planOptimizersStatsCollector = requireNonNull(planOptimizersStatsCollector, "planOptimizersStatsCollector is null");
+            this.gpuMemoryAdmission = requireNonNull(gpuMemoryAdmission, "gpuMemoryAdmission is null");
+        }
+    }
+
+    private long estimateGpuMemory(CachingTableStatsProvider tableStatsProvider)
+    {
+        // null if the query is done
+        Plan plan = queryPlan.get();
+        if (plan == null) {
+            return 0;
+        }
+        int nodes = Math.clamp(nodeManager.getAllNodes().activeNodes().size(), 1, getMaxHashPartitionCount(getSession()));
+        return GpuMemoryEstimator.estimate(getSession(), plan.getRoot(), new CachingStatsProvider(statsCalculator, getSession(), tableStatsProvider), nodes);
+    }
+
+    /** Starts the scheduler as soon as there is enough GPU memory, which can be after this method has returned */
+    private void startWithGpuMemory(long bytes)
+    {
+        QueryId queryId = getQueryId();
+        ListenableFuture<Void> admitted = gpuMemoryAdmission.reserve(queryId, bytes);
+        // when all tasks have ended
+        stateMachine.addQueryInfoStateChangeListener(_ -> gpuMemoryAdmission.release(queryId));
+        stateMachine.addStateChangeListener(state -> {
+            if (!state.isDone()) {
+                return;
+            }
+            if (gpuMemoryAdmission.stopWaiting(queryId)) {
+                // there are no tasks to wait for
+                stateMachine.updateQueryInfo(Optional.empty());
+                return;
+            }
+            // in case a node is gone and never reports the end of its tasks
+            schedulerExecutor.schedule(() -> gpuMemoryAdmission.release(queryId), 1, MINUTES);
+        });
+        if (admitted.isDone()) {
+            startScheduler();
+        }
+        else {
+            admitted.addListener(this::startScheduler, queryExecutor);
+        }
+    }
+
+    private void startScheduler()
+    {
+        try (SetThreadName _ = new SetThreadName("Query-" + stateMachine.getQueryId())) {
+            try {
+                QueryScheduler scheduler = queryScheduler.get();
+                if (scheduler == null || stateMachine.isDone()) {
+                    // there are no tasks to wait for
+                    stateMachine.updateQueryInfo(Optional.empty());
+                    return;
+                }
+                scheduler.start();
+            }
+            catch (Throwable e) {
+                fail(e);
+                throwIfInstanceOf(e, Error.class);
+            }
         }
     }
 
@@ -473,8 +537,8 @@ public class SqlQueryExecution
                     }
                 }, directExecutor());
 
+                CachingTableStatsProvider tableStatsProvider = new CachingTableStatsProvider(plannerContext.getMetadata(), getSession(), stateMachine::isDone);
                 try {
-                    CachingTableStatsProvider tableStatsProvider = new CachingTableStatsProvider(plannerContext.getMetadata(), getSession(), stateMachine::isDone);
                     PlanRoot plan = planQuery(tableStatsProvider);
                     // DynamicFilterService needs plan for query to be registered.
                     // Query should be registered before dynamic filter suppliers are requested in distribution planning.
@@ -494,6 +558,12 @@ public class SqlQueryExecution
 
                 if (!stateMachine.transitionToStarting()) {
                     // query already started or finished
+                    return;
+                }
+
+                long gpuMemory = estimateGpuMemory(tableStatsProvider);
+                if (gpuMemory > 0) {
+                    startWithGpuMemory(gpuMemory);
                     return;
                 }
 
@@ -886,6 +956,7 @@ public class SqlQueryExecution
         private final EventDrivenTaskSourceFactory eventDrivenTaskSourceFactory;
         private final TaskDescriptorStorage taskDescriptorStorage;
         private final Optional<V2ControlPlane> v2ControlPlane;
+        private final GpuMemoryAdmission gpuMemoryAdmission;
 
         @Inject
         SqlQueryExecutionFactory(
@@ -919,7 +990,8 @@ public class SqlQueryExecution
                 ExchangeMetricsCollector exchangeMetricsCollector,
                 EventDrivenTaskSourceFactory eventDrivenTaskSourceFactory,
                 TaskDescriptorStorage taskDescriptorStorage,
-                Optional<V2ControlPlane> v2ControlPlane)
+                Optional<V2ControlPlane> v2ControlPlane,
+                GpuMemoryAdmission gpuMemoryAdmission)
         {
             this.tracer = requireNonNull(tracer, "tracer is null");
             this.schedulerStats = requireNonNull(schedulerStats, "schedulerStats is null");
@@ -954,6 +1026,7 @@ public class SqlQueryExecution
             this.eventDrivenTaskSourceFactory = requireNonNull(eventDrivenTaskSourceFactory, "eventDrivenTaskSourceFactory is null");
             this.taskDescriptorStorage = requireNonNull(taskDescriptorStorage, "taskDescriptorStorage is null");
             this.v2ControlPlane = requireNonNull(v2ControlPlane, "v2ControlPlane is null");
+            this.gpuMemoryAdmission = requireNonNull(gpuMemoryAdmission, "gpuMemoryAdmission is null");
         }
 
         @Override
@@ -1005,7 +1078,8 @@ public class SqlQueryExecution
                     exchangeMetricsCollector,
                     eventDrivenTaskSourceFactory,
                     taskDescriptorStorage,
-                    v2ControlPlane);
+                    v2ControlPlane,
+                    gpuMemoryAdmission);
         }
     }
 }

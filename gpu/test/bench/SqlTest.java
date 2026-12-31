@@ -48,6 +48,7 @@ public final class SqlTest
                 .setWorkerCount(workers)   // besides the coordinator, which also works
                 .addExtraProperty("query.max-memory-per-node", System.getProperty("query-memory", "3GB"))
                 .addExtraProperty("query.max-memory", "50GB")
+                .addExtraProperty("gpu-aggregation.max-memory-per-node", System.getProperty("gpu-memory", "12GB"))
                 .addExtraProperty("memory.heap-headroom-per-node", "1GB")
                 .addExtraProperties(Boolean.getBoolean("v2") ? Map.of("experimental.v2-execution-enabled", "true", "experimental.thread-per-driver-scheduler-enabled", "true") : Map.of())
                 .build();

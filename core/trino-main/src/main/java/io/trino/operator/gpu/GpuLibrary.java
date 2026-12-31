@@ -21,6 +21,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -57,6 +58,7 @@ final class GpuLibrary
     private static final MethodHandle CHUNK_COUNTS;
     private static final MethodHandle CHUNK_LOAD;
     private static final MethodHandle RESULT_OPEN;
+    private static final MethodHandle MEMORY;
     private static final MethodHandle AGG_OPEN;
     private static final MethodHandle AGG_ADD;
     private static final MethodHandle AGG_REDUCTION;
@@ -75,6 +77,7 @@ final class GpuLibrary
         CHUNK_LOAD = handle(symbols, "gpu_chunk_load", JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_INT);
         CHUNK_COUNTS = handle(symbols, "gpu_chunk_counts", JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
         RESULT_OPEN = handle(symbols, "gpu_result_open", JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS);
+        MEMORY = handle(symbols, "gpu_memory", JAVA_INT, ADDRESS, ADDRESS);
         AGG_OPEN = handle(symbols, "gpu_agg_open", JAVA_INT, JAVA_LONG, JAVA_INT, JAVA_INT, ADDRESS);
         AGG_REDUCTION = handle(symbols, "gpu_agg_reduction", JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
         AGG_ADD = handle(symbols, "gpu_agg_add", JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT);
@@ -216,6 +219,19 @@ final class GpuLibrary
         {
             IDLE_RESULT_BUFFERS.add(this);
         }
+    }
+
+    /** The most GPU memory that aggregations have used at one time since the last call, without the chunks */
+    static long peakMemory()
+    {
+        return CompletableFuture.supplyAsync(() -> {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment used = arena.allocate(JAVA_LONG);
+                MemorySegment peak = arena.allocate(JAVA_LONG);
+                check(invoke(() -> (int) MEMORY.invokeExact(used, peak)));
+                return peak.get(JAVA_LONG, 0);
+            }
+        }, GPU_THREAD).join();
     }
 
     /** One aggregation in GPU memory. Everything except read must be called on GPU_THREAD */

@@ -51,6 +51,7 @@ import io.trino.execution.DynamicFiltersCollector.VersionedDynamicFilterDomains;
 import io.trino.execution.ExecutionFailureInfo;
 import io.trino.execution.ExplainAnalyzeContext;
 import io.trino.execution.ForQueryExecution;
+import io.trino.execution.GpuMemoryAdmission;
 import io.trino.execution.NodeTaskMap;
 import io.trino.execution.QueryExecution;
 import io.trino.execution.QueryExecutionMBean;
@@ -413,6 +414,9 @@ public class CoordinatorModule
             newExporter(binder).export(QueryExecutionMBean.class)
                     .as(generator -> generator.generatedNameOf(QueryExecution.class));
         }
+
+        binder.bind(GpuMemoryAdmission.class).in(Scopes.SINGLETON);
+        newExporter(binder).export(GpuMemoryAdmission.class).withGeneratedName();
 
         binder.bind(SplitSourceFactory.class).in(Scopes.SINGLETON);
         binder.bind(SplitSchedulerStats.class).in(Scopes.SINGLETON);
