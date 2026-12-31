@@ -52,19 +52,19 @@ SQL, one node:
 
 | Keys | 1K | 100K | 1M | 10M | 50M | all unique |
 |---|---|---|---|---|---|---|
-| Trino default | 1.4 | 3.9 | 22 | 30 | 37 | 41 |
-| Trino without partial aggregation | 6.2 | 7.5 | 9.3 | 19 | 29 | 38 |
-| GPU | 1.2 | 1.2 | 1.3 | 1.9 | 4.7 | 9.5 |
-| GPU, no CPU queries in between | 1.3 | 1.7 | 1.4 | 1.9 | 3.0 | 8.1 |
+| Trino default | 1.3 | 4.1 | 23 | 29 | 38 | 41 |
+| Trino without partial aggregation | 6.2 | 7.2 | 9.3 | 19 | 29 | 37 |
+| GPU | 1.2 | 1.2 | 1.3 | 2.0 | 4.8 | 9.8 |
+| GPU, no CPU queries in between | 1.3 | 1.4 | 1.4 | 1.8 | 2.9 | 7.7 |
 
 SQL, two nodes in one process, which share the CPU and the GPU:
 
 | Keys | 1K | 100K | 1M | 10M | 50M | all unique |
 |---|---|---|---|---|---|---|
-| Trino default | 1.1 | 3.3 | 24 | 26 | 32 | 36 |
-| Trino without partial aggregation | 8.6 | 9.1 | 9.9 | 17 | 27 | 40 |
-| GPU after the exchange only | 7.7 | 7.7 | 8.2 | 9.5 | 14 | 23 |
-| GPU before and after the exchange | 1.3 | 1.3 | 1.8 | 4.6 | 11 | 17 |
+| Trino default | 1.2 | 3.2 | 23 | 25 | 31 | 36 |
+| Trino without partial aggregation | 8.8 | 8.8 | 9.6 | 16 | 26 | 40 |
+| GPU after the exchange only | 7.8 | 7.8 | 8.1 | 9.3 | 14 | 24 |
+| GPU before and after the exchange | 1.3 | 1.4 | 1.7 | 4.5 | 11 | 16 |
 
 Operators without SQL, 8 threads:
 
@@ -89,6 +89,6 @@ Operators without SQL, 8 threads:
   the same effect, and a second GPU query right after the first is fast again
 - SQL queries get faster over the first 10-20 runs, while the JVM compiles the code. `SqlBench` therefore warms up with 20
   rounds before the first measurement. After that, each case has one more warm-up round, so single runs can still be slow
-- The PC was in use during a part of the SQL runs: two nodes from 10M keys on, and 4 concurrent queries with 1M keys on one
-  node. These times are within 7% of an earlier run on the idle PC
+- `SqlBench` collects garbage after creating the table. Otherwise the first collection moves about 2 GB of the new table
+  while a query is measured, which stops all queries for 100-200 ms
 - Some JMH errors are large, because there are few iterations: see the column `error`

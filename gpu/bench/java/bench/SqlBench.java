@@ -88,6 +88,8 @@ public final class SqlBench
             runner.execute(session("cpu"), "CREATE TABLE r AS SELECT " + columns + " FROM UNNEST(sequence(1, " + rows / 10_000 + ")) a(x) CROSS JOIN UNNEST(sequence(1, 10000)) b(y)");
             OUT.printf(Locale.ROOT, "table of %d rows created in %.0f s%n", rows, (System.nanoTime() - begin) / 1e9);
 
+            System.gc();   // otherwise the first collection moves the new table during a measurement, and stops all queries for 100-200 ms
+
             boolean warm = false;
             OUT.println("mode,keys,concurrent queries,ms,ns/row,CPU ns/row,runs (ms)");
             for (int concurrent : NODES > 1 ? new int[] {1} : new int[] {1, 4}) {
