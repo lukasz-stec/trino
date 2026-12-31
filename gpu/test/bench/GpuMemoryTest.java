@@ -29,8 +29,8 @@ import java.util.function.BooleanSupplier;
 import static bench.SqlTest.OUT;
 
 /**
- * Queries that together need more GPU memory than there is must wait for each other. Without this
- * admission control they fail, but must not harm others, and leave the GPU usable.
+ * Queries that together need more GPU memory than there is must wait for each other. If the admission
+ * control lets too many start, some fail, but must not harm older ones, and leave the GPU usable.
  */
 public final class GpuMemoryTest
 {
@@ -43,6 +43,11 @@ public final class GpuMemoryTest
     {
         ok &= pass;
         OUT.println((pass ? "PASS " : "FAIL ") + what);
+    }
+
+    private static void checkMemory()
+    {
+        check(GpuAggregation.unexpectedMemory() <= 0, "steps use at most the memory they announce: " + GpuAggregation.unexpectedMemory() + " bytes more");
     }
 
     private static boolean waitFor(BooleanSupplier condition)
@@ -101,7 +106,7 @@ public final class GpuMemoryTest
                 }
             }
         }
-        boolean pass = admission || concurrent == 1 ? correct == concurrent : correct + noMemory == concurrent && noMemory > 0;
+        boolean pass = admission || concurrent == 1 ? correct == concurrent : correct + noMemory == concurrent && correct > 0;
         check(pass, (admission ? "" : "without admission control, ") + concurrent + " at a time: " + correct + " correct, " + noMemory + " out of GPU memory");
     }
 
@@ -123,6 +128,8 @@ public final class GpuMemoryTest
                 List<QueryId> waiting = new ArrayList<>();
                 List<QueryId> running = new ArrayList<>();
                 var manager = runner.getCoordinator().getQueryManager();
+                // the first one has been admitted, but may not have started yet
+                check(waitFor(() -> manager.getQueries().stream().anyMatch(query -> query.getState().toString().equals("RUNNING"))), "one query runs");
                 for (var query : manager.getQueries()) {
                     if (!query.getState().isDone()) {
                         (query.getState().toString().equals("STARTING") ? waiting : running).add(query.getQueryId());
@@ -194,8 +201,28 @@ public final class GpuMemoryTest
                 for (int concurrent : new int[] {1, 6, 1, 6, 1}) {
                     run(runner, false, concurrent, expected);
                 }
+
+                // more than fit, but not at the same moment: the later ones pause until the first has ended
+                try (ExecutorService executor = Executors.newFixedThreadPool(3)) {
+                    List<Future<String>> queries = new ArrayList<>();
+                    int paused = 0;
+                    for (int i = 0; i < 3; i++) {
+                        queries.addAll(start(executor, runner, 1));
+                        Thread.sleep(400);
+                    }
+                    while (queries.stream().anyMatch(query -> !query.isDone())) {
+                        paused = Math.max(paused, GpuAggregation.pausedCount());
+                        Thread.sleep(5);
+                    }
+                    int correct = 0;
+                    for (Future<String> query : queries) {
+                        correct += query.get().equals(expected) ? 1 : 0;
+                    }
+                    check(correct == 3 && paused > 0, "3 started one after another: " + correct + " correct, up to " + paused + " paused");
+                }
             }
         }
+        checkMemory();
         Thread.sleep(1000);
         check(GpuAggregation.openCount() == 0, GpuAggregation.openCount() + " aggregations left in GPU memory");
         OUT.println(ok ? "ALL PASSED" : "FAILED");

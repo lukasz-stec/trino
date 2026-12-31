@@ -358,6 +358,11 @@ public final class GpuGroupByTest
             }
         }
         System.err.println("PASS 18 concurrent aggregations with 4 threads each");
+        long unexpected = io.trino.operator.gpu.GpuAggregation.unexpectedMemory();
+        System.err.println((unexpected <= 0 ? "PASS" : "FAIL") + " steps use at most the memory they announce: " + unexpected + " bytes more");
+        if (unexpected > 0) {
+            System.exit(1);
+        }
         System.err.println("ALL PASSED");
     }
 }

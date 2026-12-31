@@ -30,6 +30,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.locks.LockSupport;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.trino.testing.TestingSession.testSessionBuilder;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -127,6 +129,15 @@ public final class SqlTest
             throws Exception
     {
         int workers = args.length > 0 ? Integer.parseInt(args[0]) : 0;
+        AtomicInteger mostPaused = new AtomicInteger();
+        if (Long.getLong("gpu.max-memory") != null) {
+            Thread.ofPlatform().daemon().start(() -> {
+                while (true) {
+                    mostPaused.accumulateAndGet(GpuAggregation.pausedCount(), Math::max);
+                    LockSupport.parkNanos(2_000_000);
+                }
+            });
+        }
         try (DistributedQueryRunner runner = server(workers)) {
             Session cpu = gpu(runner.getDefaultSession(), false);
             // 2M rows, 300K keys, some null keys and values, and the key -1
@@ -234,6 +245,7 @@ public final class SqlTest
                         "SELECT custkey, count(*), sum(orderkey) FROM tpch.sf1.orders GROUP BY custkey",
                         "SELECT k, sum(c) FROM (SELECT k, count(*) c FROM t GROUP BY k) GROUP BY k",
                         "SELECT w % 2000003, count(*), sum(w) FROM t GROUP BY 1"};
+                AtomicInteger noMemory = new AtomicInteger();
                 List<Future<Boolean>> running = new ArrayList<>();
                 List<Map<Object, Integer>> expected = new ArrayList<>();
                 for (String sql : sqls) {
@@ -241,13 +253,25 @@ public final class SqlTest
                 }
                 for (int i = 0; i < 36; i++) {
                     int query = i % sqls.length;
-                    running.add(executor.submit(() -> rows(runner.execute(gpu(cpu, true), sqls[query])).equals(expected.get(query))));
+                    running.add(executor.submit(() -> {
+                        try {
+                            return rows(runner.execute(gpu(cpu, true), sqls[query])).equals(expected.get(query));
+                        }
+                        catch (RuntimeException e) {
+                            // allowed if there is very little memory
+                            if (Long.getLong("gpu.max-memory") == null || !e.getMessage().contains("not enough GPU memory")) {
+                                throw e;
+                            }
+                            noMemory.incrementAndGet();
+                            return true;
+                        }
+                    }));
                 }
                 int wrong = 0;
                 for (Future<Boolean> future : running) {
                     wrong += future.get() ? 0 : 1;
                 }
-                OUT.println((wrong == 0 ? "PASS" : "FAIL " + wrong + " of") + " 36 queries, 12 at a time");
+                OUT.println((wrong == 0 ? "PASS" : "FAIL " + wrong + " of") + " 36 queries, 12 at a time" + (noMemory.get() > 0 ? ", " + noMemory + " out of GPU memory" : ""));
                 failures += wrong;
             }
         }
@@ -255,6 +279,10 @@ public final class SqlTest
             Thread.sleep(100);
         }
         result(GpuAggregation.openCount() == 0, GpuAggregation.openCount() + " aggregations left in GPU memory");
+        result(GpuAggregation.unexpectedMemory() <= 0, "steps use at most the memory they announce: " + GpuAggregation.unexpectedMemory() + " bytes more");
+        if (Long.getLong("gpu.max-memory") != null) {
+            result(mostPaused.get() > 0, "aggregations wait for memory: up to " + mostPaused.get());
+        }
         OUT.println(failures == 0 ? "ALL PASSED" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }

@@ -20,6 +20,7 @@
 #include <string>
 #include <cstdlib>
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <utility>
 #include <vector>
@@ -674,22 +675,33 @@ struct DevicePool {
     std::multimap<u64, void*> idle;
     std::map<void*, u64> sizes;
     u64 used = 0, peak = 0;   // bytes handed out
+    u64 idleBytes = 0;
     static constexpr u64 KEEP_FREE = 1500ULL << 20;
     u64 mustStayFree = 0;     // if set, running out of memory is an error instead of paging
+    u64 limit = ~0ULL;        // for `used`
+    std::function<bool()> reclaim;   // frees memory of something less important when there is not enough, or returns false
 
     void* alloc(u64 bytes) {
         u64 step = std::max<u64>(nextPow2(bytes) / 16, 256);   // at most 12.5% larger than asked for
         bytes = (bytes + step - 1) / step * step;
         void* p = nullptr;
-        auto it = idle.lower_bound(bytes);
-        if (it != idle.end() && it->first <= bytes + bytes / 4) { bytes = it->first; p = it->second; idle.erase(it); }
-        else {
-            size_t avail, total;
-            CHECK(cudaMemGetInfo(&avail, &total));
-            if (avail < bytes + KEEP_FREE && !idle.empty()) { trim(); CHECK(cudaMemGetInfo(&avail, &total)); }
-            if (mustStayFree && avail < bytes + mustStayFree) FATAL("not enough GPU memory");
-            if (cudaMalloc(&p, bytes) != cudaSuccess) { trim(); CHECK(cudaMalloc(&p, bytes)); }
-            sizes[p] = bytes;
+        while (!p) {
+            auto it = idle.lower_bound(bytes);
+            if (used + bytes > limit) {
+                if (!reclaim || !reclaim()) FATAL("not enough GPU memory");
+            }
+            else if (it != idle.end() && it->first <= bytes + bytes / 4) { bytes = it->first; p = it->second; idle.erase(it); idleBytes -= bytes; }
+            else {
+                size_t avail, total;
+                CHECK(cudaMemGetInfo(&avail, &total));
+                if (avail < bytes + KEEP_FREE && !idle.empty()) { trim(); CHECK(cudaMemGetInfo(&avail, &total)); }
+                if (mustStayFree && avail < bytes + mustStayFree) {
+                    if (!reclaim || !reclaim()) FATAL("not enough GPU memory");
+                    continue;
+                }
+                if (cudaMalloc(&p, bytes) != cudaSuccess) { trim(); CHECK(cudaMalloc(&p, bytes)); }
+                sizes[p] = bytes;
+            }
         }
         used += bytes;
         peak = std::max(peak, used);
@@ -698,6 +710,7 @@ struct DevicePool {
     void free(void* p) {
         if (!p) return;
         used -= sizes[p];
+        idleBytes += sizes[p];
         idle.emplace(sizes[p], p);
     }
     void trim() {
@@ -708,6 +721,7 @@ struct DevicePool {
             sizes.erase(p);
             CHECK(cudaFree(p));
         }
+        idleBytes = 0;
     }
 };
 static DevicePool devicePool;
@@ -773,7 +787,36 @@ public:
         CHECK(cudaMemcpyAsync(stageKeys.p + staged, keys, n * sizeof(u64), cudaMemcpyDeviceToDevice));
         CHECK(cudaMemcpyAsync(stageVals.p + staged, vals, n * sizeof(i64), cudaMemcpyDeviceToDevice));
         staged += n;
+        // Not only when the next page arrives: then it is known before that page whether it needs the row buffers
+        if (staged + n > STREAM_STAGE_ROWS) drainStage();
     }
+
+    // Upper bounds for the memory that the next call allocates on top of what is in use, so that a
+    // caller can wait until there is enough. Pages must not be larger than STREAM_STAGE_ROWS.
+    static u64 needForOpen() { return STREAM_TABLE_SLOTS * sizeof(Slot) + STREAM_STAGE_ROWS * 16 + TABLE_STATE * ENTRY; }
+    u64 needForPage(u64 n) const {
+        if (!partMode) return missing(TABLE_STATE, stateCur);
+        u64 need = rowHash[0].cap ? 0 : 4 * bufferRows * sizeof(u64);
+        if (rows + n > bufferRows || preparedBits) need += needForMerge(rows * ENTRY);   // every row can be a new group
+        return need;
+    }
+    u64 needForPartials(u64 n) const {
+        u64 need = state + n > mergeAt ? needForMerge(0) : 0;
+        u64 cap = stateCap(stateCur);
+        if (state + n > cap) need += std::max(state + n, 2 * cap) * ENTRY;   // copied, so the old ones are still there
+        return need;
+    }
+    // With an output of 24 bytes for each of at most maxGroups() groups
+    u64 needForFinish() const {
+        if (partMode) return needForMerge(24 * maxGroups());
+        return 24 * maxGroups() + (staged ? 3 * TABLE_STATE * ENTRY + SCRATCH : 0);   // the last rows can fill the table
+    }
+    // At least this much is freed with the object
+    u64 held() const {
+        return table.cap * sizeof(Slot) + stageKeys.cap * 16 + (stateCap(0) + stateCap(1)) * ENTRY
+             + (rowHash[0].cap + rowHash[1].cap + rowVal[0].cap + rowVal[1].cap) * 8;
+    }
+    u64 maxGroups() const { return partMode ? state + rows : std::min(totalRows, STREAM_TABLE_SLOTS + staged); }
 
     // Adds partial results (key, count, sum), whose keys can repeat, instead of rows. They are
     // appended to the state, which is merged when it has doubled. Not to be mixed with addPage().
@@ -815,6 +858,22 @@ public:
     u64 hotChunks() const { return hot; }
 
 private:
+    static constexpr u64 ENTRY = sizeof(u64) + sizeof(Agg);                          // of the state
+    static constexpr u64 TABLE_STATE = STREAM_STAGE_ROWS + STREAM_TABLE_SLOTS;      // state that TABLE mode can need
+    static constexpr u64 SCRATCH = 64ULL << 20;
+
+    u64 stateCap(int i) const { return std::min(stateHash[i].cap, stateAgg[i].cap); }
+    u64 missing(u64 entries, int i) const { return entries > stateCap(i) ? (entries - stateCap(i)) * ENTRY : 0; }
+    // prepare(), then a new state as large as the old one, and `more` bytes
+    u64 needForMerge(u64 more) const {
+        u64 hotGroups = rows ? (2 * (rows / STREAM_HOT_ROWS) + 1) * SM_SLOTS : 0;
+        // grow() copies one array after the other; the larger one is Agg
+        bool grows = state + hotGroups > stateCap(stateCur);
+        u64 copying = grows ? (state + hotGroups) * sizeof(Agg) + hotGroups * sizeof(u64) : 0;
+        u64 merging = (grows ? hotGroups * ENTRY : 0) + missing(state + hotGroups, 1 - stateCur) + more;
+        return std::max(copying, merging) + (rows + state) / 16 + SCRATCH;
+    }
+
     static u64 randomSeed() { std::random_device d; return ((u64)d() << 32) | d(); }
 
     int sms;
@@ -879,10 +938,10 @@ private:
                                          stateAgg[stateCur].p, &counters.p->state, seed);
         state = readCounters().state;
         partMode = true;
-        for (int i = 0; i < 2; i++) { rowHash[i].reserve(bufferRows); rowVal[i].reserve(bufferRows); }
     }
 
     void bufferAppend(const u64* keys, const i64* vals, u64 n) {
+        for (int i = 0; i < 2; i++) { rowHash[i].reserve(bufferRows); rowVal[i].reserve(bufferRows); }   // the first time
         while (n) {
             if (rows == bufferRows || preparedBits) mergeBuffer();
             u64 c = std::min(n, bufferRows - rows);

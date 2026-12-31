@@ -52,6 +52,8 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <vector>
+#include <algorithm>
 
 namespace {
 
@@ -295,6 +297,16 @@ public:
         counter.reserve(1);
     }
 
+    // Frees everything. Only gpu_agg_close may be called afterwards
+    void drop() {
+        dropped = true;
+        low.reset(); high.reset();
+        early = Groups(); groups = Groups();
+        for (auto* b : {&highKeys, &highCounts, &values}) *b = DeviceBuffer<u64>();
+        for (auto* b : {&highVals, &zeros}) *b = DeviceBuffer<i64>();
+    }
+    bool dropped = false;
+
     void add(Chunk& c, u64 rows, bool nulls) {
         CHECK(cudaEventSynchronize(c.copied));
         const i64* vals = c.vals;
@@ -358,6 +370,34 @@ public:
         CHECK(cudaStreamSynchronize(0));   // the chunk is about to be filled again
         CHECK(cudaGetLastError());         // failed kernel launches
     }
+
+    // Upper bounds for the memory that add() and finish() allocate. Not included: a change to `wide` because of large sums
+    static u64 padded(u64 bytes) { return bytes ? bytes + bytes / 4 + (4 << 20) : 0; }   // DevicePool can hand out more than asked for
+    static u64 needForOpen(u64 chunkRows) { return padded(StreamAgg::needForOpen() + chunkRows * sizeof(i64)); }
+    u64 needForAdd(const Chunk& c, u64 rows, bool nulls) const {
+        u64 need = !hasValues && zeros.cap < rows ? c.rows * sizeof(i64) : 0;
+        if (!wide && nulls) need += needForGroups(*low, lowRows) + 2 * StreamAgg::needForOpen() + 24 * c.rows;
+        else need += merging ? low->needForPartials(rows) : low->needForPage(rows);
+        if (wide) need += (highKeys.cap ? 0 : 24 * c.rows) + (merging ? high->needForPartials(rows) : high->needForPage(rows));
+        return padded(need);
+    }
+    u64 needForFinish() const {
+        if (!wide) return padded(needForGroups(*low, lowRows));
+        // finish() goes through these phases. What a phase has freed is available to the next one
+        u64 l = lowRows ? low->maxGroups() : 0, h = highRows ? high->maxGroups() : 0;
+        u64 most = early.n + l, n = most + h;
+        i64 finishLow = needForGroups(*low, lowRows);
+        i64 finishHigh = (i64)(24 * l + needForGroups(*high, highRows)) - (i64)low->held();
+        i64 inputs = (i64)(24 * (l + h)) - (i64)low->held() - (i64)high->held();
+        i64 sort = inputs + 24 * n;
+        i64 reduce = sort - 8 * n + 40 * most;               // the keys of the inputs are freed before
+        i64 results = reduce - 16 * n - 24 * n + 24 * most;   // as well as the sorted entries and all inputs
+        i64 need = std::max({finishLow, finishHigh, sort, reduce, results, (i64)0});
+        return padded((u64)need + n / 8 + (64ULL << 20));
+    }
+private:
+    static u64 needForGroups(const StreamAgg& agg, u64 rows) { return rows ? agg.needForFinish() + (24ULL << 20) : 0; }
+public:
 
     // How far aggregating has reduced the rows, as far as known
     void reduction(u64* rows, u64* groups) const {
@@ -463,6 +503,45 @@ int gpu_memory(u64* used, u64* peak) {
     *used = devicePool.used;
     *peak = devicePool.peak;
     devicePool.peak = devicePool.used;
+    return OK;
+}
+
+// Aggregations use at most this much together
+int gpu_memory_limit(u64 bytes) { devicePool.limit = bytes; return OK; }
+
+// If memory runs out, these aggregations are dropped, the first ones first. n = 0 ends that. They must not be in use
+int gpu_agg_victims(Aggregation** victims, u64 n) {
+    std::vector<Aggregation*> left(victims, victims + n);
+    std::reverse(left.begin(), left.end());
+    if (n) devicePool.reclaim = [left]() mutable {
+        if (left.empty()) return false;
+        left.back()->drop();
+        left.pop_back();
+        return true;
+    };
+    else devicePool.reclaim = nullptr;
+    return OK;
+}
+int gpu_agg_dropped(const Aggregation* a) { return a->dropped; }
+
+// Bytes that can still be allocated
+int gpu_memory_available(u64* bytes) {
+    return guarded([&] {
+        sms();   // sets mustStayFree
+        size_t avail, total;
+        CHECK(cudaMemGetInfo(&avail, &total));
+        avail += devicePool.idleBytes;
+        *bytes = avail > devicePool.mustStayFree ? avail - devicePool.mustStayFree : 0;
+        *bytes = std::min<u64>(*bytes, devicePool.limit > devicePool.used ? devicePool.limit - devicePool.used : 0);
+        return OK;
+    });
+}
+
+// Upper bounds for what the next gpu_agg_add (rows > 0) or gpu_agg_finish (rows = 0) allocates. a = null: before gpu_agg_open
+int gpu_agg_need(const Aggregation* a, const Chunk* c, u64 rows, int nulls, u64* bytes) {
+    // the first rows after gpu_agg_open need no more than that, except to become wide
+    if (!a) *bytes = rows ? Aggregation::needForOpen(c->rows) * (nulls ? 4 : 1) : 0;
+    else *bytes = rows ? a->needForAdd(*c, rows, nulls) : a->needForFinish();
     return OK;
 }
 

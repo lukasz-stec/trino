@@ -27,16 +27,19 @@ import io.trino.spi.block.LongArrayBlock;
 import io.trino.spi.block.RunLengthEncodedBlock;
 
 import java.lang.foreign.MemorySegment;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.LongSupplier;
 import java.util.stream.LongStream;
 
 import static com.google.common.base.Preconditions.checkState;
@@ -48,6 +51,7 @@ import static io.trino.spi.StandardErrorCode.GENERIC_INSUFFICIENT_RESOURCES;
 import static io.trino.spi.StandardErrorCode.NUMERIC_VALUE_OUT_OF_RANGE;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 
 /**
  * count(*), count(value), sum(value) GROUP BY key on the GPU, shared by all drivers of a task.
@@ -89,6 +93,19 @@ public final class GpuAggregation
     private static final Block ONE = new LongArrayBlock(1, Optional.empty(), new long[] {1});
     private static final AtomicLong PASSED_ROWS = new AtomicLong();
 
+    private static final GpuMemoryGate MEMORY_GATE = new GpuMemoryGate(
+            GpuAggregation::availableMemory,
+            GpuAggregation::runWithVictims,
+            System::nanoTime,
+            (task, delay) -> GPU_THREAD.schedule(task, delay.toNanos(), NANOSECONDS),
+            Duration.ofSeconds(Integer.getInteger("gpu.memory-patience-seconds", 30)));
+    // for tests: compares the memory that steps use with what they were expected to need at most
+    private static final boolean CHECK_MEMORY = Boolean.getBoolean("gpu.check-memory");
+    private static final AtomicLong UNEXPECTED_MEMORY = new AtomicLong();
+    private static final AtomicLong UNKNOWN_QUERIES = new AtomicLong();
+
+    private static final AtomicLong PEAK_MEMORY = new AtomicLong();
+
     private final Step step;
     private final Input input;
     private final List<Output> outputs;
@@ -102,6 +119,8 @@ public final class GpuAggregation
     private final Deque<Page> passed = new ArrayDeque<>();
     @GuardedBy("this")
     private SettableFuture<Void> outputAvailable;
+
+    private final GpuMemoryGate.Client memoryClient;
 
     // Native memory is only released once nobody uses it
     private final ReentrantReadWriteLock memoryLock = new ReentrantReadWriteLock();
@@ -153,6 +172,13 @@ public final class GpuAggregation
 
     public GpuAggregation(Step step, Input input, List<Output> outputs, double maxUniqueRatio)
     {
+        this("%016d".formatted(UNKNOWN_QUERIES.getAndIncrement()), step, input, outputs, maxUniqueRatio);
+    }
+
+    /** queryId: if GPU memory runs out, queries whose IDs sort first go on first */
+    public GpuAggregation(String queryId, Step step, Input input, List<Output> outputs, double maxUniqueRatio)
+    {
+        this.memoryClient = new GpuMemoryGate.Client(queryId, this, message -> fail(new GpuLibrary.GpuException(message)));
         this.step = step;
         this.input = input;
         this.outputs = List.copyOf(outputs);
@@ -170,7 +196,19 @@ public final class GpuAggregation
     /** The most bytes of GPU memory that all queries have used at one time since the last call, without the chunks */
     public static long peakMemory()
     {
-        return GpuLibrary.peakMemory();
+        return Math.max(GpuLibrary.peakMemory(), PEAK_MEMORY.getAndSet(0));
+    }
+
+    /** With -Dgpu.check-memory=true: by how many bytes a step has exceeded what it was expected to need, at most */
+    public static long unexpectedMemory()
+    {
+        return UNEXPECTED_MEMORY.get();
+    }
+
+    /** Aggregations that wait for GPU memory, of all queries */
+    public static int pausedCount()
+    {
+        return CompletableFuture.supplyAsync(MEMORY_GATE::paused, GPU_THREAD).join();
     }
 
     /** Aggregations in GPU memory, of all queries */
@@ -212,7 +250,7 @@ public final class GpuAggregation
         if (last != null) {
             submit(last, lastRows);
         }
-        onGpu(() -> {
+        onGpu(() -> aggregation == null ? 0 : aggregation.memoryToFinish(), () -> {
             if (aggregation != null && !aggregation.finish()) {
                 throw sumOverflow();
             }
@@ -222,7 +260,7 @@ public final class GpuAggregation
                 }
             }
             wakeAll();
-        });
+        }, null, true);
     }
 
     private static TrinoException sumOverflow()
@@ -230,9 +268,45 @@ public final class GpuAggregation
         return new TrinoException(NUMERIC_VALUE_OUT_OF_RANGE, "bigint addition overflow: sum does not fit into a bigint");
     }
 
-    private void onGpu(Runnable work)
+    /**
+     * need: at most this much GPU memory is allocated. The work waits until there is enough, after
+     * which the following work of this aggregation runs. otherwise: done instead of waiting, or null.
+     */
+    private void onGpu(LongSupplier need, Runnable work, Runnable otherwise, boolean last)
     {
-        GPU_THREAD.execute(() -> {
+        GPU_THREAD.execute(() -> MEMORY_GATE.submit(
+                memoryClient,
+                () -> failure == null ? need.getAsLong() : 0,
+                guarded(CHECK_MEMORY ? checkMemory(need, work) : work),
+                otherwise == null ? null : guarded(otherwise),
+                last));
+    }
+
+    /** Returns the victims that were dropped */
+    private static List<GpuMemoryGate.Client> runWithVictims(Runnable work, List<GpuMemoryGate.Client> victims)
+    {
+        List<GpuMemoryGate.Client> open = victims.stream()
+                .filter(client -> ((GpuAggregation) client.owner()).aggregation != null)
+                .toList();
+        NativeAggregation.runWithVictims(open.stream().map(client -> ((GpuAggregation) client.owner()).aggregation).toList(), work);
+        return open.stream()
+                .filter(client -> ((GpuAggregation) client.owner()).aggregation.isDropped())
+                .toList();
+    }
+
+    private static long availableMemory()
+    {
+        try {
+            return GpuLibrary.availableMemory();
+        }
+        catch (RuntimeException e) {
+            return Long.MAX_VALUE;   // then the step itself fails, instead of waiting forever
+        }
+    }
+
+    private Runnable guarded(Runnable work)
+    {
+        return () -> {
             memoryLock.readLock().lock();
             try {
                 if (!closed && failure == null) {
@@ -245,7 +319,19 @@ public final class GpuAggregation
             finally {
                 memoryLock.readLock().unlock();
             }
-        });
+        };
+    }
+
+    private static Runnable checkMemory(LongSupplier need, Runnable work)
+    {
+        return () -> {
+            long expected = GpuLibrary.memory().used() + need.getAsLong();
+            work.run();
+            long peak = GpuLibrary.memory().peak();
+            PEAK_MEMORY.accumulateAndGet(peak, Math::max);
+            long unexpected = peak - expected;
+            UNEXPECTED_MEMORY.accumulateAndGet(unexpected, Math::max);
+        };
     }
 
     private void fail(Throwable e)
@@ -293,7 +379,7 @@ public final class GpuAggregation
     private void submit(ChunkState state, int rows)
     {
         state.chunk.load(rows, hasValues, state.hasNulls, step == Step.FINAL);
-        onGpu(() -> {
+        onGpu(() -> NativeAggregation.memoryToAdd(aggregation, state.chunk, rows, state.hasNulls), () -> {
             if (aggregation == null) {
                 aggregation = new NativeAggregation(hasValues, step == Step.FINAL);
             }
@@ -301,18 +387,28 @@ public final class GpuAggregation
             if (step == Step.PARTIAL && !passThrough && aggregation.isMostlyUnique(maxUniqueRatio)) {
                 passThrough = true;
             }
-            SettableFuture<Void> waiting;
-            synchronized (this) {
-                state.filled.set(0);
-                state.hasNulls = false;
-                free.add(state);
-                waiting = spaceAvailable;
-                spaceAvailable = null;
-            }
-            if (waiting != null) {
-                waiting.set(null);
-            }
-        });
+            reuse(state);
+        }, step != Step.PARTIAL ? null : () -> {
+            // the other nodes aggregate these rows, and all that follow
+            passThrough = true;
+            pass(state.chunk, rows, state.hasNulls);
+            reuse(state);
+        }, false);
+    }
+
+    private void reuse(ChunkState state)
+    {
+        SettableFuture<Void> waiting;
+        synchronized (this) {
+            state.filled.set(0);
+            state.hasNulls = false;
+            free.add(state);
+            waiting = spaceAvailable;
+            spaceAvailable = null;
+        }
+        if (waiting != null) {
+            waiting.set(null);
+        }
     }
 
     private synchronized ListenableFuture<Void> waitForSpace()
@@ -332,8 +428,39 @@ public final class GpuAggregation
         return spaceAvailable;
     }
 
+    /** A chunk that is already filled. Does not wait for space, there are only a few of them */
+    private void pass(Chunk chunk, int rows, boolean hasNulls)
+    {
+        for (int from = 0; from < rows; from += OUTPUT_PAGE_ROWS) {
+            int count = Math.min(OUTPUT_PAGE_ROWS, rows - from);
+            Block values = null;
+            if (hasValues) {
+                long[] valid = new long[(count + 63) / 64];
+                if (hasNulls) {
+                    for (int i = 0; i < count; i++) {
+                        if (GpuLibrary.isValid(chunk, from + i)) {
+                            valid[i >> 6] |= 1L << i;
+                        }
+                    }
+                }
+                values = new LongArrayBlock(count, hasNulls ? Optional.of(valid) : Optional.empty(), longs(chunk.values, from, count));
+            }
+            pass(new LongArrayBlock(count, Optional.empty(), longs(chunk.keys, from, count)), values, 0, Integer.MAX_VALUE);
+        }
+        if (hasNulls) {
+            GpuLibrary.setAllValid(chunk, rows);
+        }
+    }
+
+    private static long[] longs(MemorySegment source, int from, int count)
+    {
+        long[] target = new long[count];
+        MemorySegment.copy(source, JAVA_LONG, (long) from * Long.BYTES, target, 0, count);
+        return target;
+    }
+
     /** Returns whether there was space */
-    private boolean pass(Block keys, Block values, int position)
+    private boolean pass(Block keys, Block values, int position, int maxPages)
     {
         int rows = keys.getPositionCount() - position;
         Block[] blocks = new Block[outputs.size()];
@@ -356,7 +483,7 @@ public final class GpuAggregation
         }
         SettableFuture<Void> waiting;
         synchronized (this) {
-            if (passed.size() >= MAX_PASSED_PAGES) {
+            if (passed.size() >= maxPages) {
                 return false;
             }
             passed.add(new Page(rows, blocks));
@@ -595,7 +722,7 @@ public final class GpuAggregation
             try {
                 while (position < keys.getPositionCount()) {
                     if (passThrough) {
-                        if (closed || !pass(keys, values, position)) {
+                        if (closed || !pass(keys, values, position, MAX_PASSED_PAGES)) {
                             return;
                         }
                         break;
@@ -817,6 +944,7 @@ public final class GpuAggregation
             if (aggregation != null) {
                 aggregation.close();
             }
+            MEMORY_GATE.release(memoryClient);
             synchronized (this) {
                 for (ChunkState state : chunks) {
                     state.chunk.release(!state.hasNulls);

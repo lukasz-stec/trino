@@ -21,10 +21,11 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static java.lang.foreign.ValueLayout.ADDRESS;
@@ -44,7 +45,7 @@ final class GpuLibrary
     static final int SUM_OVERFLOW = 2;
 
     /** Runs everything that uses the GPU, so batches of concurrent queries take turns */
-    static final ExecutorService GPU_THREAD = Executors.newSingleThreadExecutor(
+    static final ScheduledExecutorService GPU_THREAD = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("gpu-aggregation").factory());
 
     private static final ConcurrentLinkedQueue<Chunk> IDLE_CHUNKS = new ConcurrentLinkedQueue<>();
@@ -59,6 +60,10 @@ final class GpuLibrary
     private static final MethodHandle CHUNK_LOAD;
     private static final MethodHandle RESULT_OPEN;
     private static final MethodHandle MEMORY;
+    private static final MethodHandle MEMORY_AVAILABLE;
+    private static final MethodHandle AGG_NEED;
+    private static final MethodHandle AGG_VICTIMS;
+    private static final MethodHandle AGG_DROPPED;
     private static final MethodHandle AGG_OPEN;
     private static final MethodHandle AGG_ADD;
     private static final MethodHandle AGG_REDUCTION;
@@ -78,6 +83,13 @@ final class GpuLibrary
         CHUNK_COUNTS = handle(symbols, "gpu_chunk_counts", JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
         RESULT_OPEN = handle(symbols, "gpu_result_open", JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS);
         MEMORY = handle(symbols, "gpu_memory", JAVA_INT, ADDRESS, ADDRESS);
+        MEMORY_AVAILABLE = handle(symbols, "gpu_memory_available", JAVA_INT, ADDRESS);
+        AGG_NEED = handle(symbols, "gpu_agg_need", JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS);
+        AGG_VICTIMS = handle(symbols, "gpu_agg_victims", JAVA_INT, ADDRESS, JAVA_LONG);
+        AGG_DROPPED = handle(symbols, "gpu_agg_dropped", JAVA_INT, ADDRESS);
+        // less than there is, for tests
+        long maxMemory = Long.getLong("gpu.max-memory", Long.MAX_VALUE);
+        check(invoke(() -> (int) handle(symbols, "gpu_memory_limit", JAVA_INT, JAVA_LONG).invokeExact(maxMemory)));
         AGG_OPEN = handle(symbols, "gpu_agg_open", JAVA_INT, JAVA_LONG, JAVA_INT, JAVA_INT, ADDRESS);
         AGG_REDUCTION = handle(symbols, "gpu_agg_reduction", JAVA_INT, ADDRESS, ADDRESS, ADDRESS);
         AGG_ADD = handle(symbols, "gpu_agg_add", JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT);
@@ -224,14 +236,31 @@ final class GpuLibrary
     /** The most GPU memory that aggregations have used at one time since the last call, without the chunks */
     static long peakMemory()
     {
-        return CompletableFuture.supplyAsync(() -> {
-            try (Arena arena = Arena.ofConfined()) {
-                MemorySegment used = arena.allocate(JAVA_LONG);
-                MemorySegment peak = arena.allocate(JAVA_LONG);
-                check(invoke(() -> (int) MEMORY.invokeExact(used, peak)));
-                return peak.get(JAVA_LONG, 0);
-            }
-        }, GPU_THREAD).join();
+        return CompletableFuture.supplyAsync(() -> memory().peak(), GPU_THREAD).join();
+    }
+
+    /** used: now, peak: at most since the last call */
+    record Memory(long used, long peak) {}
+
+    /** Only on GPU_THREAD */
+    static Memory memory()
+    {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment used = arena.allocate(JAVA_LONG);
+            MemorySegment peak = arena.allocate(JAVA_LONG);
+            check(invoke(() -> (int) MEMORY.invokeExact(used, peak)));
+            return new Memory(used.get(JAVA_LONG, 0), peak.get(JAVA_LONG, 0));
+        }
+    }
+
+    /** Bytes that aggregations can still allocate, considering everything that uses the GPU. Only on GPU_THREAD */
+    static long availableMemory()
+    {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(JAVA_LONG);
+            check(invoke(() -> (int) MEMORY_AVAILABLE.invokeExact(out)));
+            return out.get(JAVA_LONG, 0);
+        }
     }
 
     /** One aggregation in GPU memory. Everything except read must be called on GPU_THREAD */
@@ -257,6 +286,51 @@ final class GpuLibrary
         void add(Chunk chunk, int rows, boolean hasNulls)
         {
             check(invoke(() -> (int) AGG_ADD.invokeExact(handle, chunk.handle, (long) rows, hasNulls ? 1 : 0)));
+        }
+
+        /** At most this much memory is allocated by the next add, or by opening an aggregation (null) for it */
+        static long memoryToAdd(NativeAggregation aggregation, Chunk chunk, int rows, boolean hasNulls)
+        {
+            return need(aggregation, chunk.handle, rows, hasNulls);
+        }
+
+        /** If memory runs out during the work, these aggregations are dropped, the first ones first */
+        static void runWithVictims(List<NativeAggregation> victims, Runnable work)
+        {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment handles = arena.allocate(ADDRESS, Math.max(1, victims.size()));
+                for (int i = 0; i < victims.size(); i++) {
+                    handles.setAtIndex(ADDRESS, i, victims.get(i).handle);
+                }
+                check(invoke(() -> (int) AGG_VICTIMS.invokeExact(handles, (long) victims.size())));
+                try {
+                    work.run();
+                }
+                finally {
+                    check(invoke(() -> (int) AGG_VICTIMS.invokeExact(MemorySegment.NULL, 0L)));
+                }
+            }
+        }
+
+        /** Then it can only be closed */
+        boolean isDropped()
+        {
+            return invoke(() -> (int) AGG_DROPPED.invokeExact(handle)) != 0;
+        }
+
+        long memoryToFinish()
+        {
+            return need(this, MemorySegment.NULL, 0, false);
+        }
+
+        private static long need(NativeAggregation aggregation, MemorySegment chunk, long rows, boolean hasNulls)
+        {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(JAVA_LONG);
+                MemorySegment handle = aggregation == null ? MemorySegment.NULL : aggregation.handle;
+                check(invoke(() -> (int) AGG_NEED.invokeExact(handle, chunk, rows, hasNulls ? 1 : 0, out)));
+                return out.get(JAVA_LONG, 0);
+            }
         }
 
         /** Whether there have been enough rows to tell, and there are more groups than this fraction of them */
@@ -315,5 +389,15 @@ final class GpuLibrary
     static void setInvalid(Chunk chunk, int row)
     {
         chunk.valid.set(JAVA_BYTE, row, (byte) 0);
+    }
+
+    static boolean isValid(Chunk chunk, int row)
+    {
+        return chunk.valid.get(JAVA_BYTE, row) != 0;
+    }
+
+    static void setAllValid(Chunk chunk, int rows)
+    {
+        chunk.valid.asSlice(0, rows).fill((byte) 1);
     }
 }

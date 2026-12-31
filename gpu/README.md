@@ -41,12 +41,21 @@ The estimate (`GpuMemoryEstimator`) comes from table statistics: about 0.4 GB up
 group, twice as much if the values can be null. Without statistics about the key, every row counts as a group. If the number
 of rows is unknown too, the query reserves everything, so such queries run one after another.
 
+Estimates can be too low, and other programs use the GPU too. So each node also checks the memory that is really free
+before every step of an aggregation, i.e. a chunk of 1M rows or the final merge (`GpuMemoryGate`):
+
+- If the step might not fit, the aggregation pauses, and so do the drivers that feed it. It goes on when others have ended.
+- Older queries come first, in the same order on all nodes, so that nodes do not block each other.
+- If all others are paused as well, the oldest query goes on anyway, because steps usually need less than they might. Only
+  if memory really runs out, the youngest queries fail. They also fail if an older one has waited 30 seconds for them.
+- Aggregating before the exchange does not pause. It passes its remaining rows on unaggregated instead.
+
 ## Limits
 
 - Only tested on one GeForce RTX 5070 Ti, with several nodes only inside one process
 - Trino's experimental V2 engine declines plan fragments with a GPU aggregation, they run on the default engine
-- GPU memory is not part of Trino's memory accounting. A query that needs more than there is, or much more than estimated,
-  fails; there is no spilling
+- GPU memory is not part of Trino's memory accounting. A query that needs more than there is fails; there is
+  no spilling. If queries need much more than estimated, the youngest of them can fail
 - A query keeps its GPU memory until it has ended, also while the client reads the result slowly. Coordinators and clusters
   that share a GPU do not know about each other
 - An overflow is an error if the sum, or the partial sum of a node, does not fit into a `bigint`

@@ -1644,6 +1644,7 @@ public class LocalExecutionPlanner
                 case INTERMEDIATE -> throw new IllegalArgumentException("unexpected step");
             };
             GpuAggregation aggregation = new GpuAggregation(
+                    context.getTaskContext().getTaskId().queryId().toString(),
                     step,
                     new GpuAggregation.Input(
                             source.getLayout().get(plan.key()),
