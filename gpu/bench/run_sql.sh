@@ -3,7 +3,7 @@
 #   MODES=gpu,gpu-exchange ./run_sql.sh   only some of the modes
 #   NODES=2 MODES=cpu,cpu-raw,gpu-exchange,gpu CSV=results_sql_2nodes.csv ./run_sql.sh   two nodes in one
 #       process; gpu aggregates before and after the exchange then, gpu-exchange only after it
-#   -> gpu/target/bench/results/results_sql.csv (100M rows: ~4 minutes, 20 GB of memory). Needs an idle PC.
+#   -> gpu/target/bench/results/results_sql.csv (100M rows: ~5 minutes, 20 GB of memory). Needs an idle PC.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 source ./env.sh

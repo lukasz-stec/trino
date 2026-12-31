@@ -43,6 +43,7 @@ public final class SqlBench
     private static final String[] MODES = System.getProperty("modes", "cpu,cpu-raw,gpu,gpu-exchange,gpu-partial").split(",");
 
     private static final int NODES = Integer.getInteger("nodes", 1);
+    private static final int WARMUP_ROUNDS = Integer.getInteger("warmup", 20);
 
     private record Run(double wall, double cpu, List<?> result) {}
 
@@ -87,6 +88,7 @@ public final class SqlBench
             runner.execute(session("cpu"), "CREATE TABLE r AS SELECT " + columns + " FROM UNNEST(sequence(1, " + rows / 10_000 + ")) a(x) CROSS JOIN UNNEST(sequence(1, 10000)) b(y)");
             OUT.printf(Locale.ROOT, "table of %d rows created in %.0f s%n", rows, (System.nanoTime() - begin) / 1e9);
 
+            boolean warm = false;
             OUT.println("mode,keys,concurrent queries,ms,ns/row,CPU ns/row,runs (ms)");
             for (int concurrent : NODES > 1 ? new int[] {1} : new int[] {1, 4}) {
                 for (long k : keys) {
@@ -101,7 +103,8 @@ public final class SqlBench
                         walls.add(new ArrayList<>());
                         cpus.add(new ArrayList<>());
                     }
-                    for (int round = -1; round < rounds; round++) {   // -1: warm-up
+                    // negative rounds: warm-up. Much more before the first measurement, until the JVM has compiled everything
+                    for (int round = warm ? -1 : -WARMUP_ROUNDS; round < rounds; round++) {
                         for (int m = 0; m < MODES.length; m++) {
                             String mode = MODES[m];
                             long start = System.nanoTime();
@@ -128,6 +131,7 @@ public final class SqlBench
                             }
                         }
                     }
+                    warm = true;
                     for (int m = 0; m < MODES.length; m++) {
                         double total = (double) rows * concurrent;
                         OUT.printf(Locale.ROOT, "%s,%d,%d,%.0f,%.2f,%.1f,%s%n", MODES[m], k, concurrent, median(walls.get(m)) / 1e6, median(walls.get(m)) / total, median(cpus.get(m)) / total,

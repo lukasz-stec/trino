@@ -9,7 +9,7 @@ the result. Times are in ns per input row unless noted. Results of one PC are in
 | `./run_incremental.sh` | the same with pages arriving from CPU memory, unknown number of keys, and libcudf | `results_incremental.csv` (ms) | 12 min |
 | `./run_jmh.sh` | Trino's `LongGroupByHash` and `FlatGroupByHash` with accumulators, and `BenchmarkGroupByHash` | `results_jmh.csv` | 8 min |
 | `./run_parallel.sh` | the query on Trino's operators with 8 threads, including splitting rows between threads | `results_parallel.csv` | 10 min |
-| `./run_sql.sh` | whole SQL queries on a Trino server, GPU on and off | `results_sql.csv` | 4 min |
+| `./run_sql.sh` | whole SQL queries on a Trino server, GPU on and off | `results_sql.csv` | 5 min |
 | `MODES=gpu CSV=results_sql_gpu_only.csv ./run_sql.sh` | only the GPU, without CPU queries in between | `results_sql_gpu_only.csv` | 1 min |
 | `NODES=2 MODES=cpu,cpu-raw,gpu-exchange,gpu CSV=results_sql_2nodes.csv ./run_sql.sh` | the same with two nodes in one process | `results_sql_2nodes.csv` | 3 min |
 
@@ -52,19 +52,19 @@ SQL, one node:
 
 | Keys | 1K | 100K | 1M | 10M | 50M | all unique |
 |---|---|---|---|---|---|---|
-| Trino default | 1.6 | 4.0 | 24 | 30 | 38 | 42 |
-| Trino without partial aggregation | 7.5 | 7.3 | 9.4 | 19 | 29 | 38 |
-| GPU | 1.3 | 1.3 | 1.3 | 2.0 | 4.0 | 11 |
-| GPU, no CPU queries in between | 1.8 | 1.5 | 1.6 | 1.9 | 3.2 | 8.1 |
+| Trino default | 1.4 | 3.9 | 22 | 30 | 37 | 41 |
+| Trino without partial aggregation | 6.2 | 7.5 | 9.3 | 19 | 29 | 38 |
+| GPU | 1.2 | 1.2 | 1.3 | 1.9 | 4.7 | 9.5 |
+| GPU, no CPU queries in between | 1.3 | 1.7 | 1.4 | 1.9 | 3.0 | 8.1 |
 
 SQL, two nodes in one process, which share the CPU and the GPU:
 
 | Keys | 1K | 100K | 1M | 10M | 50M | all unique |
 |---|---|---|---|---|---|---|
-| Trino default | 1.3 | 3.3 | 24 | 25 | 31 | 37 |
-| Trino without partial aggregation | 9.1 | 9.1 | 9.8 | 17 | 27 | 39 |
-| GPU after the exchange only | 8.4 | 7.8 | 8.1 | 10 | 15 | 24 |
-| GPU before and after the exchange | 1.7 | 1.4 | 1.7 | 4.6 | 11 | 16 |
+| Trino default | 1.1 | 3.3 | 24 | 26 | 32 | 36 |
+| Trino without partial aggregation | 8.6 | 9.1 | 9.9 | 17 | 27 | 40 |
+| GPU after the exchange only | 7.7 | 7.7 | 8.2 | 9.5 | 14 | 23 |
+| GPU before and after the exchange | 1.3 | 1.3 | 1.8 | 4.6 | 11 | 17 |
 
 Operators without SQL, 8 threads:
 
@@ -76,7 +76,8 @@ Operators without SQL, 8 threads:
 
 - 1M keys is a bad case for Trino's default: 79% of the rows leave the partial step, just below the 80% at which
   Trino turns it off
-- With 1K keys the GPU gains little on one node, and on two nodes Trino's default is faster
+- With 1K keys the GPU gains little on one node, and on two nodes Trino's default is slightly faster: copying the rows
+  into the buffers for the GPU takes about as much CPU time as Trino takes to aggregate them, as its hash table is tiny
 - With few keys most of the GPU's time is loading: about 0.9 ns per row, against 0.04 for aggregating 1K keys
 
 ## Limits of these numbers
@@ -84,6 +85,10 @@ Operators without SQL, 8 threads:
 - One PC, no real network between nodes, synthetic data
 - On one node, the row "GPU" can include waking up the GPU. During the CPU queries before it, the GPU has no work, and
   after more than about 5 s its memory clock drops from 14001 to 405-810 MHz, which slows down the next query. The CPU
-  queries in between take about 3 s with 1M keys, 5 s with 10M (one of three GPU queries was slower) and 7-8 s above.
-  Waiting 12 s without any CPU query has the same effect, and a second GPU query right after the first is fast again
+  queries in between take about 3 s with 1M keys, 5 s with 10M and 7-8 s above. Waiting 12 s without any CPU query has
+  the same effect, and a second GPU query right after the first is fast again
+- SQL queries get faster over the first 10-20 runs, while the JVM compiles the code. `SqlBench` therefore warms up with 20
+  rounds before the first measurement. After that, each case has one more warm-up round, so single runs can still be slow
+- The PC was in use during a part of the SQL runs: two nodes from 10M keys on, and 4 concurrent queries with 1M keys on one
+  node. These times are within 7% of an earlier run on the idle PC
 - Some JMH errors are large, because there are few iterations: see the column `error`
