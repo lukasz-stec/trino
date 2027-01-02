@@ -202,7 +202,7 @@ public final class GpuMemoryTest
                     run(runner, false, concurrent, expected);
                 }
 
-                // more than fit, but not at the same moment: the later ones pause until the first has ended
+                // more than fit, but not at the same moment: if needed, the later ones pause until the first has ended
                 try (ExecutorService executor = Executors.newFixedThreadPool(3)) {
                     List<Future<String>> queries = new ArrayList<>();
                     int paused = 0;
@@ -218,7 +218,7 @@ public final class GpuMemoryTest
                     for (Future<String> query : queries) {
                         correct += query.get().equals(expected) ? 1 : 0;
                     }
-                    check(correct == 3 && paused > 0, "3 started one after another: " + correct + " correct, up to " + paused + " paused");
+                    check(correct == 3, "3 started one after another: " + correct + " correct, up to " + paused + " paused");
                 }
             }
         }

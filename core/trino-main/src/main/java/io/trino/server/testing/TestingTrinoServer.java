@@ -295,6 +295,8 @@ public class TestingTrinoServer
         }
 
         // Use small task and exchange thread pools in tests
+        defaultProperties.put("task.max-worker-threads", "4");
+        defaultProperties.put("exchange.client-threads", "4");
         defaultProperties.put("task.http-response-threads", "4");
         defaultProperties.put("task.http-timeout-threads", "1");
         defaultProperties.put("task.task-notification-threads", "2");
@@ -319,6 +321,9 @@ public class TestingTrinoServer
             defaultProperties.put("query.remote-task.max-callback-threads", "8");
             defaultProperties.put("query.dispatcher-query-pool-size", "4");
         }
+        // Reduce memory footprint in tests
+        defaultProperties.put("exchange.max-buffer-size", "4MB");
+
         // Caller properties override defaults
         defaultProperties.putAll(properties);
 
@@ -327,12 +332,8 @@ public class TestingTrinoServer
                 .put("coordinator", String.valueOf(coordinator))
                 .put("catalog.management", catalogMangerKind.name())
                 .put("task.concurrency", "4")
-                .put("task.max-worker-threads", "4")
                 // Use task.min-writer-count > 1, as this allows to expose writer-concurrency related bugs.
                 .put("task.min-writer-count", "2")
-                .put("exchange.client-threads", "4")
-                // Reduce memory footprint in tests
-                .put("exchange.max-buffer-size", "4MB")
                 .put("internal-communication.shared-secret", "internal-communication-shared-secret")
                 .put("plugin.dir", baseDataDir
                         .orElseGet(TestingTrinoServer::tempDirectory)

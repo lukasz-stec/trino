@@ -13,7 +13,9 @@
  */
 package bench;
 
+import com.google.inject.Key;
 import io.trino.Session;
+import io.trino.execution.TaskManagerConfig;
 import io.trino.testing.DistributedQueryRunner;
 
 import java.util.ArrayList;
@@ -33,6 +35,7 @@ import static io.trino.testing.TestingSession.testSessionBuilder;
  * gpu-exchange: the same, but rows go through the exchange between stages, as in the cpu modes and as
  * needed with several nodes. gpu-partial: aggregated on the GPU before and after that exchange.
  * With -Dnodes=2 there are really two nodes (in this process, so they share the CPU and the GPU).
+ * The nodes together have as many threads as Trino's defaults give one node on this computer.
  * Keys = 0: every row has its own key.
  * scan is the same query without the GROUP BY, i.e. what reading the table costs.
  */
@@ -45,12 +48,16 @@ public final class SqlBench
     private static final int NODES = Integer.getInteger("nodes", 1);
     private static final int WARMUP_ROUNDS = Integer.getInteger("warmup", 20);
 
+    // Trino's defaults: twice the number of hardware threads, and the number of cores (a power of 2)
+    private static final int WORKER_THREADS = 2 * Runtime.getRuntime().availableProcessors() / NODES;
+    private static final int TASK_CONCURRENCY = Math.max(2, Integer.highestOneBit(Runtime.getRuntime().availableProcessors() / 2 / NODES));
+
     private record Run(double wall, double cpu, List<?> result) {}
 
     private static Session session(String mode)
     {
         return testSessionBuilder().setCatalog("memory").setSchema("default")
-                .setSystemProperty("task_concurrency", "8")
+                .setSystemProperty("task_concurrency", "" + TASK_CONCURRENCY)
                 .setSystemProperty("gpu_aggregation_enabled", "" + mode.startsWith("gpu"))
                 .setSystemProperty("prefer_partial_aggregation", "" + !(mode.equals("cpu-raw") || mode.equals("gpu-exchange")))
                 // more than 1: the planner adds the exchange between stages, even if there is only one node
@@ -79,7 +86,10 @@ public final class SqlBench
         long rows = Long.parseLong(args[0]) * 1_000_000;
         int rounds = Integer.parseInt(args[1]);
         long[] keys = Arrays.stream(System.getProperty("keys", "1000,100000,1000000,10000000,50000000,0").split(",")).mapToLong(Long::parseLong).toArray();
+        System.setProperty("worker-threads", "" + WORKER_THREADS);
         try (DistributedQueryRunner runner = SqlTest.server(NODES - 1)) {
+            int threads = runner.getCoordinator().getInstance(Key.get(TaskManagerConfig.class)).getMaxWorkerThreads();
+            OUT.printf("settings per node: %d worker threads, task_concurrency %d%n", threads, TASK_CONCURRENCY);
             StringBuilder columns = new StringBuilder("random(BIGINT '1000000') v");
             for (long k : keys) {
                 columns.append(k == 0 ? ", (x * 10000 + y) * 7919 k0" : ", random(BIGINT '" + k + "') k" + k);

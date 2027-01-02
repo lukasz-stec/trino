@@ -43,6 +43,21 @@ public final class SqlTest
 
     private SqlTest() {}
 
+    /**
+     * The test server uses few threads and small buffers, e.g. 4 worker threads, no matter how many cores there are.
+     * With -Dworker-threads, it has that many, and for the rest the defaults of a real server.
+     */
+    private static Map<String, String> productionSettings()
+    {
+        String threads = System.getProperty("worker-threads");
+        return threads == null ? Map.of() : Map.of(
+                "task.max-worker-threads", threads,
+                "task.http-response-threads", "100",
+                "exchange.client-threads", "25",
+                "exchange.page-buffer-client.max-callback-threads", "25",
+                "exchange.max-buffer-size", "32MB");
+    }
+
     static DistributedQueryRunner server(int workers)
             throws Exception
     {
@@ -53,6 +68,7 @@ public final class SqlTest
                 .addExtraProperty("gpu-aggregation.max-memory-per-node", System.getProperty("gpu-memory", "12GB"))
                 .addExtraProperty("memory.heap-headroom-per-node", "1GB")
                 .addExtraProperties(Boolean.getBoolean("v2") ? Map.of("experimental.v2-execution-enabled", "true", "experimental.thread-per-driver-scheduler-enabled", "true") : Map.of())
+                .addExtraProperties(productionSettings())
                 .build();
         runner.installPlugin(new MemoryPlugin());
         runner.createCatalog("memory", "memory", Map.of("memory.max-data-per-node", System.getProperty("table-memory", "3GB"), "memory.splits-per-node", "16"));
